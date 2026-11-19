@@ -792,8 +792,9 @@ class MainWindow(QMainWindow):
                           f"<b>NetLens {__version__}</b><br>Network behaviour analysis for malware triage: "
                           f"captures, fake network, process tree, memory inspection, rules and IOCs.<br><br>"
                           f"Made by <b>FzRsLLaSheR</b><br><br>"
-                          f"Uses WinDivert (LGPL-3.0) for the live mode, dpkt, PySide6.<br>"
-                          f"Fonts: Inter and JetBrains Mono (SIL Open Font License).")
+                          f"Uses WinDivert (LGPL-3.0) for the live mode, dpkt, PySide6 (LGPL-3.0), cryptography, "
+                          f"pefile and PyYAML.<br>Fonts: Inter and JetBrains Mono (SIL Open Font License).<br>"
+                          f"Licenses: THIRD_PARTY_NOTICES.md in the repository.")
 
     def dragEnterEvent(self, ev):
         if ev.mimeData().hasUrls():
