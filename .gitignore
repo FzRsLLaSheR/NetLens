@@ -1,0 +1,20 @@
+__pycache__/
+.pytest_cache/
+*.egg-info/
+.venv/
+build/
+dist/
+*.spec
+!netlens-gui.spec
+*.json
+*.csv
+# never put malware, captures or memory dumps in the repository
+tests/
+samples/
+dumps/
+*.pcap
+*.pcapng
+*.bin
+*.zip
+*.7z
+*.rar

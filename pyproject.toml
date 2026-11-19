@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "netlens"
+version = "0.1.0"
+description = "Network behaviour analysis for malware triage: pcap analysis, fake network with process attribution, memory inspection, rules, score and IOCs"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "Apache-2.0"}
+authors = [{name = "FzRsLLaSheR"}]
+dependencies = [
+    "dpkt>=1.9.8",
+    "pyyaml>=6.0",
+    "pefile>=2023.2.7",
+    "cryptography>=41",
+]
+
+[project.optional-dependencies]
+gui = ["PySide6-Essentials>=6.6"]
+
+[project.scripts]
+netlens = "netlens.cli:main"
+
+[project.gui-scripts]
+netlens-gui = "netlens.gui:main"
+
+[tool.setuptools.packages.find]
+include = ["netlens*"]
+
+[tool.setuptools.package-data]
+netlens = ["rules/*.yaml", "gui/fonts/*", "bin/*"]

@@ -1,0 +1,1582 @@
+# NetLens default rules.
+# Each rule counts once per actor (host or process); every matching event is kept as evidence.
+# Roles: delivery, c2, exfil, recon, evasion, infra.  Severity: info, low, medium, high, critical.
+
+lists:
+  # infrastructure that generic rules ignore (specific rules can still opt in with include_known_good)
+  known_good:
+    - microsoft.com
+    - windowsupdate.com
+    - windows.com
+    - windows.net
+    - msn.com
+    - bing.com
+    - live.com
+    - office.com
+    - office.net
+    - office365.com
+    - skype.com
+    - msedge.net
+    - msftconnecttest.com
+    - msftncsi.com
+    - microsoftonline.com
+    - azure.com
+    - digicert.com
+    - verisign.com
+    - sectigo.com
+    - globalsign.com
+    - lencr.org
+    - pki.goog
+    - google.com
+    - googleapis.com
+    - gstatic.com
+    - googletagmanager.com
+    - google-analytics.com
+    - googleusercontent.com
+    - doubleclick.net
+    - youtube.com
+    - ytimg.com
+    - mozilla.org
+    - mozilla.net
+    - mozilla.com
+    - firefox.com
+    - thunderbird.net
+    - apple.com
+    - icloud.com
+    - amazon.com
+    - media-amazon.com
+    - ssl-images-amazon.com
+    - cloudflareinsights.com
+    - akamaized.net
+    - akamaihd.net
+    - wp.com
+    - w.org
+    - fontawesome.com
+    - jsdelivr.net
+    - cdnjs.cloudflare.com
+    - adobe.com
+    - yandex.ru
+    - yandex.com
+
+  ip_check:
+    - ip-api.com
+    - checkip.dyndns.org
+    - checkip.dyndns.com
+    - reallyfreegeoip.org
+    - freegeoip.app
+    - api.ipify.org
+    - api64.ipify.org
+    - ipinfo.io
+    - icanhazip.com
+    - ifconfig.me
+    - ifconfig.co
+    - ipwho.is
+    - ipapi.co
+    - ip.sb
+    - api.ip.sb
+    - myexternalip.com
+    - wtfismyip.com
+    - geoplugin.net
+    - ip-info.ff.avast.com
+    - api.myip.com
+    - checkip.amazonaws.com
+    - ipecho.net
+    - whatismyipaddress.com
+    - ident.me
+    - iplogger.org
+    - 2ip.ua
+    - 2ip.ru
+    - showip.net
+    - db-ip.com
+    - extreme-ip-lookup.com
+    - geolocation-db.com
+
+  file_hosting:
+    - drive.google.com
+    - drive.usercontent.google.com
+    - docs.google.com
+    - mega.nz
+    - mega.co.nz
+    - mega.io
+    - dropbox.com
+    - dropboxusercontent.com
+    - onedrive.live.com
+    - 1drv.ms
+    - 1drv.com
+    - mediafire.com
+    - gitlab.com
+    - raw.githubusercontent.com
+    - objects.githubusercontent.com
+    - github.com
+    - bitbucket.org
+    - transfer.sh
+    - catbox.moe
+    - litter.catbox.moe
+    - gofile.io
+    - pixeldrain.com
+    - sendspace.com
+    - pastebin.com
+    - paste.ee
+    - rentry.co
+    - cdn.discordapp.com
+    - filebin.net
+    - tmpfiles.org
+    - 0x0.st
+    - temp.sh
+    - ufile.io
+    - anonfiles.com
+    - file.io
+    - firebasestorage.googleapis.com
+    - storage.googleapis.com
+    - s3.amazonaws.com
+    - r2.dev
+    - workers.dev
+    - pages.dev
+
+  # under known-good domains, but rented by anyone (cloud VMs, web apps, storage): never "known good"
+  user_hosting:
+    - cloudapp.azure.com
+    - cloudapp.net
+    - azurewebsites.net
+    - azureedge.net
+    - azurefd.net
+    - trafficmanager.net
+    - blob.core.windows.net
+    - web.core.windows.net
+    - azurestaticapps.net
+    - azure-api.net
+    - appspot.com
+    - cloudfunctions.net
+    - run.app
+    - web.app
+    - firebaseapp.com
+    - amazonaws.com
+    - cloudfront.net
+    - github.io
+    - githubusercontent.com
+    - herokuapp.com
+    - ngrok.io
+    - ngrok-free.app
+    - trycloudflare.com
+    - workers.dev
+    - pages.dev
+
+  messaging_api:
+    - api.telegram.org
+    - t.me
+    - telegra.ph
+    - discord.com
+    - discordapp.com
+    - hooks.slack.com
+    - steamcommunity.com
+    - api.mailgun.net
+
+  blockchain_rpc:
+    - bnbchain.org
+    - binance.org
+    - drpc.org
+    - onfinality.io
+    - publicnode.com
+    - infura.io
+    - alchemy.com
+    - alchemyapi.io
+    - ankr.com
+    - bscscan.com
+    - etherscan.io
+    - trongrid.io
+    - tronscan.org
+    - blockcypher.com
+    - blockchain.info
+    - mempool.space
+    - quiknode.pro
+    - chainstack.com
+    - nodereal.io
+    - ton.org
+    - toncenter.com
+    - mevblocker.io
+    - llamarpc.com
+    - cloudflare-eth.com
+    - 1rpc.io
+    - blastapi.io
+    - polygon-rpc.com
+    - getblock.io
+    - blockpi.network
+    - tatum.io
+    - solana.com
+    - helius-rpc.com
+
+  dynamic_dns:
+    - ngrok.io
+    - ngrok-free.app
+    - ngrok.app
+    - trycloudflare.com
+    - duckdns.org
+    - ddns.net
+    - hopto.org
+    - zapto.org
+    - no-ip.org
+    - no-ip.biz
+    - noip.com
+    - serveo.net
+    - portmap.io
+    - portmap.host
+    - freeddns.org
+    - dynu.net
+    - linkpc.net
+    - kozow.com
+    - bounceme.net
+    - sytes.net
+    - myftp.biz
+    - myftp.org
+    - servehttp.com
+    - serveftp.com
+    - gotdns.ch
+    - giize.com
+    - casacam.net
+    - mooo.com
+    - afraid.org
+    - localto.net
+    - loca.lt
+    - playit.gg
+    - bore.pub
+
+  rmm_hosts:
+    - netsupportsoftware.com
+    - screenconnect.com
+    - connectwise.com
+    - anydesk.com
+    - teamviewer.com
+    - rustdesk.com
+    - atera.com
+    - splashtop.com
+    - simple-help.com
+    - meshcentral.com
+    - action1.com
+    - level.io
+    - tactical-rmm.com
+    - remoteutilities.com
+    - supremocontrol.com
+    - zoho.com
+
+  suspicious_tlds:
+    - cyou
+    - top
+    - xyz
+    - cc
+    - icu
+    - buzz
+    - sbs
+    - cfd
+    - click
+    - rest
+    - monster
+    - lol
+    - bond
+    - quest
+    - su
+    - pw
+    - tk
+    - ml
+    - ga
+    - cf
+    - gq
+    - online
+    - site
+    - website
+    - space
+    - fun
+    - shop
+    - store
+    - vip
+    - pro
+    - life
+    - world
+    - global
+    - today
+    - run
+    - forum
+    - lat
+    - bar
+    - hair
+    - beauty
+    - skin
+    - autos
+    - boats
+    - homes
+    - mom
+    - yachts
+    - makeup
+    - mov
+    - zip
+    - tattoo
+    - onl
+    - sbs
+    - cyou
+
+  # live mode: programs that have no reason to talk to the Internet (favourite injection / hollowing hosts)
+  quiet_processes:
+    - msbuild.exe
+    - regasm.exe
+    - regsvcs.exe
+    - installutil.exe
+    - applaunch.exe
+    - aspnet_compiler.exe
+    - aspnet_regbrowsers.exe
+    - aspnet_regiis.exe
+    - vbc.exe
+    - csc.exe
+    - jsc.exe
+    - cvtres.exe
+    - ilasm.exe
+    - addinprocess.exe
+    - addinprocess32.exe
+    - addinutil.exe
+    - caspol.exe
+    - ieexec.exe
+    - dfsvc.exe
+    - presentationhost.exe
+    - notepad.exe
+    - calc.exe
+    - mspaint.exe
+    - write.exe
+    - wordpad.exe
+    - colorcpl.exe
+    - dllhost.exe
+    - werfault.exe
+    - wermgr.exe
+    - sdiagnhost.exe
+    - charmap.exe
+    - nslookup.exe
+    - tracert.exe
+    - systray.exe
+    - conhost.exe
+    - rundll32.exe
+    - regsvr32.exe
+
+  # busy system processes, also common injection targets: only unknown destinations count, with a lower score
+  injection_targets:
+    - svchost.exe
+    - explorer.exe
+    - runtimebroker.exe
+    - sihost.exe
+    - taskhostw.exe
+    - spoolsv.exe
+    - winlogon.exe
+
+  script_hosts:
+    - powershell.exe
+    - pwsh.exe
+    - wscript.exe
+    - cscript.exe
+    - mshta.exe
+    - cmd.exe
+    - certutil.exe
+    - bitsadmin.exe
+    - curl.exe
+    - wget.exe
+    - msiexec.exe
+    - hh.exe
+    - forfiles.exe
+    - wmic.exe
+    - finger.exe
+    - ftp.exe
+
+  system_tools:
+    - cmd.exe
+    - powershell.exe
+    - pwsh.exe
+    - wscript.exe
+    - cscript.exe
+    - mshta.exe
+    - schtasks.exe
+    - reg.exe
+    - certutil.exe
+    - bitsadmin.exe
+    - wmic.exe
+    - vssadmin.exe
+    - wbadmin.exe
+    - bcdedit.exe
+    - netsh.exe
+    - sc.exe
+    - attrib.exe
+    - icacls.exe
+    - taskkill.exe
+    - timeout.exe
+    - ping.exe
+    - whoami.exe
+    - systeminfo.exe
+    - ipconfig.exe
+    - net.exe
+    - net1.exe
+    - nltest.exe
+    - tasklist.exe
+    - rundll32.exe
+    - regsvr32.exe
+    - msiexec.exe
+    - curl.exe
+    - expand.exe
+    - tar.exe
+
+  stealer_dlls:
+    - sqlite3.dll
+    - nss3.dll
+    - mozglue.dll
+    - freebl3.dll
+    - softokn3.dll
+    - msvcp140.dll
+    - vcruntime140.dll
+
+rules:
+
+  # --- delivery --------------------------------------------------------------------------------------
+  - id: pe_download
+    name: Executable downloaded over HTTP
+    event: download
+    match: { file_type: [exe, dll] }
+    score: 25
+    severity: high
+    role: delivery
+    attack: [T1105]
+    behavior: Downloads executable code
+
+  - id: pe_download_disguised
+    name: Executable hidden behind another file extension
+    event: download
+    match:
+      file_type: [exe, dll]
+      ext: [jpg, jpeg, png, gif, bmp, ico, txt, log, dat, bin, pdf, php, html, htm, mp3, mp4, css, json, xml, doc]
+    score: 30
+    severity: high
+    role: delivery
+    attack: [T1036.008, T1105]
+    behavior: Downloads executable code disguised as another file type
+
+  - id: stealer_dll_set
+    name: Stealer helper DLLs downloaded (sqlite3 / nss3 / mozglue ...)
+    event: download
+    match: { filename|in: $stealer_dlls }
+    score: 35
+    severity: critical
+    role: delivery
+    attack: [T1105, T1555.003]
+    behavior: Fetches the third-party DLLs a stealer needs to read browser databases
+    family: StealC / Vidar-style stealer
+
+  - id: script_download
+    name: Script downloaded
+    event: download
+    match:
+      any:
+        - file_type: [script, powershell, batch]
+        - ext: [js, jse, vbs, vbe, ps1, bat, cmd, hta, wsf]
+    score: 20
+    severity: medium
+    role: delivery
+    attack: [T1105, T1059]
+    behavior: Downloads a script
+
+  - id: archive_download
+    name: Archive or container downloaded
+    event: download
+    match:
+      any:
+        - file_type: [zip, rar, 7z, gzip, cab, iso]
+        - ext: [zip, rar, 7z, iso, img, vhd, vhdx]
+    score: 10
+    severity: low
+    role: delivery
+    attack: [T1105]
+    behavior: Downloads an archive
+
+  - id: download_from_script_endpoint
+    name: File served by a server-side script (download.php ...)
+    event: download
+    match:
+      path|re: '\.(php|asp|aspx|jsp|cgi)$'
+      file_type: [exe, dll, zip, rar, 7z, script, powershell, batch, iso, lnk]
+    score: 15
+    severity: medium
+    role: delivery
+    attack: [T1105]
+
+  - id: download_raw_ip
+    name: File downloaded straight from an IP address
+    event: download
+    match: { host_is_ip: true }
+    score: 15
+    severity: medium
+    role: delivery
+    attack: [T1105]
+
+  - id: file_hosting
+    name: Contact with a file hosting / paste service
+    event: [tls, http, dns]
+    match: { dest|in: $file_hosting }
+    include_known_good: true
+    score: 5
+    severity: low
+    role: delivery
+    attack: [T1102, T1105]
+    behavior: Reaches a file hosting service (common payload staging)
+
+  - id: cracked_software_site
+    name: Cracked / warez software site
+    event: [dns, tls, http]
+    match:
+      dest|re: '(crack|keygen|warez|nulled|repack|activator|kmspico|soft(z|s)?\.|freeprosoft|getintopc|igetinto|filecr|patch\.)'
+    score: 10
+    severity: low
+    role: delivery
+    attack: [T1189]
+    behavior: Visits cracked-software sites (common lure for stealers)
+
+  - id: code_hosting_raw
+    name: Raw file fetched from a code hosting site
+    event: http
+    match:
+      any:
+        - path|re: '/-/raw/'
+        - http_host: [raw.githubusercontent.com, gist.githubusercontent.com, bitbucket.org]
+        - path|re: '/(raw|releases/download)/'
+    include_known_good: true
+    score: 15
+    severity: medium
+    role: delivery
+    attack: [T1105, T1102]
+    behavior: Pulls a raw file from a code hosting site (GitLab / GitHub) used as payload storage
+
+  - id: large_download_abused_tld
+    name: Large download from a domain in an abused TLD
+    event: conn
+    match: { bytes_down|gte: 1000000, dest|re: '\.(cyou|top|xyz|cc|icu|buzz|sbs|cfd|click|rest|monster|lol|bond|quest|su|pw|tk|online|site|website|space|fun|shop|store|vip|global|run)$' }
+    score: 15
+    severity: medium
+    role: delivery
+    attack: [T1105]
+    behavior: Downloads a large blob from a domain under an abused TLD
+
+  - id: blockchain_rpc
+    name: Public blockchain RPC endpoint contacted
+    event: [dns, tls, http]
+    match: { dest|in: $blockchain_rpc }
+    include_known_good: true
+    score: 25
+    severity: high
+    role: delivery
+    attack: [T1102.001]
+    behavior: Queries a blockchain node (smart-contract "EtherHiding" payload/config hosting)
+
+  - id: blockchain_testnet
+    name: Blockchain testnet node contacted
+    event: [dns, tls, http]
+    match: { dest|re: '(testnet|prebsc|sepolia|goerli|holesky)' }
+    include_known_good: true
+    score: 15
+    severity: high
+    role: delivery
+    attack: [T1102.001]
+    family: ClearFake / EtherHiding
+
+  # --- command and control ----------------------------------------------------------------------------
+  - id: http_raw_ip
+    name: HTTP to a raw IP address
+    event: http
+    match: { host_is_ip: true, public: true }
+    score: 15
+    severity: medium
+    role: c2
+    attack: [T1071.001]
+
+  - id: http_post_raw_ip
+    name: Data POSTed to a raw IP address
+    event: http
+    match: { host_is_ip: true, public: true, method: POST }
+    score: 15
+    severity: high
+    role: c2
+    attack: [T1071.001]
+    behavior: Sends data to a server addressed only by IP
+
+  - id: random_php_gate
+    name: POST to a random-looking script name (stealer gate)
+    event: http
+    match:
+      method: POST
+      path|re: '^/[0-9a-f]{12,40}\.php$'
+    score: 20
+    severity: high
+    role: c2
+    attack: [T1071.001]
+    family: StealC-style gate
+
+  - id: http_on_tls_port
+    name: Clear-text HTTP on port 443
+    event: http
+    match: { port: 443, not: { inside_tls: true } }
+    score: 25
+    severity: high
+    role: c2
+    attack: [T1571]
+    behavior: Talks plain HTTP on the HTTPS port
+
+  - id: raw_on_web_port
+    name: Unknown binary protocol on a web port
+    event: raw
+    match:
+      port: [80, 443, 8080, 8443]
+      bytes_up|gte: 64
+      not: { inside_tls: true }
+    score: 30
+    severity: high
+    role: c2
+    attack: [T1571, T1095]
+    behavior: Uses a custom (non-HTTP, non-TLS) protocol on a web port
+
+  - id: raw_high_port
+    name: Unknown TCP protocol on an uncommon port
+    event: raw
+    match:
+      public: true
+      port|gte: 1024
+      bytes_up|gte: 64
+      not: { port: [8080, 8443, 3389, 5222, 5223, 5228, 8883] }
+    score: 15
+    severity: medium
+    role: c2
+    attack: [T1571, T1095]
+
+  - id: custom_encrypted_channel
+    name: High-entropy custom channel
+    event: raw
+    match:
+      entropy_up|gte: 6.5
+      msgs_up|gte: 3
+      public: true
+    score: 15
+    severity: medium
+    role: c2
+    attack: [T1573]
+    behavior: Exchanges encrypted data over its own protocol
+
+  - id: rat_ascii_length_framing
+    name: RAT framing - ASCII length + NUL before each message
+    event: raw
+    match: { framing: ascii-length-nul }
+    score: 35
+    severity: critical
+    role: c2
+    attack: [T1095, T1573]
+    behavior: Uses the length-prefixed framing of .NET RATs
+    family: njRAT / XWorm-style RAT
+
+  - id: rat_ascii_length_encrypted
+    name: ASCII length framing around encrypted payloads
+    event: raw
+    match: { framing: ascii-length-nul, entropy_up|gte: 7.0, delimiters|count_gte: 0, not: { delimiters|re: '.' } }
+    score: 20
+    severity: high
+    role: c2
+    attack: [T1573.001]
+    family: XWorm
+
+  - id: rat_delimiter_njrat
+    name: njRAT field delimiters
+    event: raw
+    match: { delimiters|contains: ["|'|'|", "|Ghost|", "ll|"] }
+    score: 35
+    severity: critical
+    role: c2
+    attack: [T1095]
+    family: njRAT
+
+  - id: rat_delimiter_remcos
+    name: Remcos field delimiters
+    event: raw
+    match: { delimiters|contains: ['|\x1e\x1e\x1f|'] }
+    score: 40
+    severity: critical
+    role: c2
+    attack: [T1095]
+    family: Remcos RAT
+
+  - id: remcos_header
+    name: Remcos packet header (24 04 FF 00)
+    event: raw
+    match: { first_up_hex|startswith: 2404ff00 }
+    score: 40
+    severity: critical
+    role: c2
+    attack: [T1095]
+    family: Remcos RAT
+
+  - id: rat_delimiter_xworm
+    name: XWorm field delimiters
+    event: raw
+    match: { delimiters|contains: ['<Xwormmm>'] }
+    score: 40
+    severity: critical
+    role: c2
+    attack: [T1095]
+    family: XWorm
+
+  - id: rat_large_transfer
+    name: Large download over a custom protocol (plugins / modules)
+    event: raw
+    match: { bytes_down|gte: 1000000, public: true }
+    score: 15
+    severity: medium
+    role: c2
+    attack: [T1105]
+    behavior: Receives large binary data over its C2 channel (modules, plugins or remote desktop frames)
+
+  - id: beacon
+    name: Regular beaconing
+    event: beacon
+    match: { via: [http, conn] }
+    score: 25
+    severity: high
+    role: c2
+    attack: [T1071, T1029]
+    behavior: Calls back to the same server at a regular interval
+
+  - id: heartbeat
+    name: Periodic keep-alive on a long connection
+    event: beacon
+    match: { via: heartbeat }
+    score: 20
+    severity: medium
+    role: c2
+    attack: [T1071]
+    behavior: Keeps a persistent connection alive with periodic heartbeats
+
+  - id: formbook_request
+    name: FormBook / XLoader C2 request
+    event: http
+    match:
+      path|re: '^/[a-z0-9]{4}/$'
+      query|re: '^([A-Za-z0-9]{3,8}=[^&]{1,24}&)?[A-Za-z0-9]{3,8}=[A-Za-z0-9+/=]{60,}(&[A-Za-z0-9]{3,8}=[^&]{1,24})?$'
+    score: 35
+    severity: critical
+    role: c2
+    attack: [T1071.001, T1132.001]
+    family: FormBook / XLoader
+    behavior: Talks to its C2 with the FormBook/XLoader request format (short random path, base64 value)
+
+  - id: same_path_many_hosts
+    name: Same URL path on many different hosts
+    event: fanout
+    match: { kind: http-path, count|gte: 4 }
+    score: 35
+    severity: critical
+    role: c2
+    attack: [T1071.001, T1008]
+    behavior: Rotates through a list of C2 domains with the same URL path (decoy / backup C2 list)
+    family: XLoader / Formbook
+
+  - id: nxdomain_burst
+    name: Many names that do not resolve
+    event: fanout
+    match: { kind: nxdomain, count|gte: 5 }
+    score: 20
+    severity: medium
+    role: c2
+    attack: [T1568.002]
+    behavior: Tries many domains that do not exist (DGA or dead C2 list)
+
+  - id: failed_retries
+    name: Repeated failed connections (dead or backup C2)
+    event: retry
+    match: { count|gte: 3, public: true }
+    score: 15
+    severity: medium
+    role: c2
+    attack: [T1008]
+
+  - id: no_dns_connection
+    name: Connection to an IP nobody resolved
+    event: conn
+    match:
+      public: true
+      resolved: false
+      protocol: [http, unknown]
+      not: { midstream: true }
+    score: 10
+    severity: low
+    role: c2
+    attack: [T1071]
+
+  - id: messaging_api
+    name: Messaging / webhook API used from a host process
+    event: [dns, tls, http]
+    match: { dest|in: $messaging_api }
+    include_known_good: true
+    score: 25
+    severity: high
+    role: exfil
+    attack: [T1102, T1567]
+    behavior: Talks to a messaging API (Telegram / Discord), often used for exfiltration or C2
+
+  - id: dynamic_dns
+    name: Dynamic DNS or tunnel service
+    event: [dns, tls, http, conn]
+    match: { dest|in: $dynamic_dns }
+    include_known_good: true
+    score: 25
+    severity: high
+    role: c2
+    attack: [T1568]
+
+  - id: rmm_tool
+    name: Remote management tool traffic
+    event: [dns, tls, http]
+    match:
+      any:
+        - dest|in: $rmm_hosts
+        - ua|re: '(NetSupport|ScreenConnect|AnyDesk|RustDesk|TeamViewer|Atera|SimpleHelp)'
+    include_known_good: true
+    score: 20
+    severity: medium
+    role: c2
+    attack: [T1219]
+    behavior: Runs a remote management tool
+
+  - id: netsupport_rat
+    name: NetSupport Manager client talking to a gateway
+    event: http
+    match:
+      any:
+        - ua|contains: NetSupport Manager
+        - path|re: '/fakeurl\.htm'
+    score: 35
+    severity: critical
+    role: c2
+    attack: [T1219]
+    family: NetSupport RAT
+
+  - id: fake_google_analytics
+    name: Traffic disguised as Google Analytics
+    event: http
+    match:
+      any:
+        - body_text|re: '(^|&)tid=G-[A-Z0-9]{6,}'
+        - query|re: '(^|&)tid=G-[A-Z0-9]{6,}'
+      not: { dest|in: $known_good }
+    score: 30
+    severity: critical
+    role: c2
+    attack: [T1071.001, T1001.003]
+    behavior: Dresses its C2 traffic as Google Analytics measurement requests, sent to a server that is not Google
+
+  - id: implant_header
+    name: HTTP header of a C2 implant
+    event: http
+    match: { headers|re: '(implant|beacon|agent[-_]?id|bot[-_]?id|x-session-token)' }
+    score: 25
+    severity: critical
+    role: c2
+    attack: [T1071.001]
+    family: C2 framework implant (Adaptix / Havoc / Sliver-style)
+    behavior: Identifies itself to the server with an implant / agent header
+
+  - id: encrypted_base64_body
+    name: Encrypted data carried as base64 in requests
+    event: http
+    match: { body_b64_random: true, method: [POST, PUT] }
+    score: 15
+    severity: medium
+    role: c2
+    attack: [T1132.001, T1573]
+    behavior: Sends encrypted data encoded in base64
+
+  - id: ecdh_key_in_request
+    name: Elliptic-curve public key sent to the server (key exchange)
+    event: http
+    match: { body_ec_key: true, method: [POST, PUT] }
+    score: 20
+    severity: high
+    role: c2
+    attack: [T1573.002]
+    behavior: Opens an encrypted channel with its server by sending an ECDH public key (custom C2 crypto)
+
+  - id: rotating_user_agent
+    name: Many different User-Agents towards the same server
+    event: fanout
+    match: { kind: ua-rotation, count|gte: 3 }
+    score: 20
+    severity: medium
+    role: c2
+    attack: [T1071.001]
+    behavior: Picks a different browser User-Agent for each request to blend in with normal traffic
+
+  - id: dns_over_https
+    name: DNS over HTTPS used by a program
+    event: dns
+    match: { doh: true, not: { process: [msedge.exe, chrome.exe, firefox.exe, brave.exe, opera.exe, vivaldi.exe] } }
+    score: 25
+    severity: high
+    role: evasion
+    attack: [T1071.004, T1572]
+    behavior: Resolves its C2 names through DNS over HTTPS, hiding them from the system resolver and DNS logs
+
+  - id: websocket_c2
+    name: C2 over WebSocket
+    event: http
+    match:
+      websocket: true
+      not: { process: [msedge.exe, chrome.exe, firefox.exe, brave.exe, opera.exe, vivaldi.exe, teams.exe] }
+      any:
+        - host_is_ip: true
+        - in_tree: true
+        - path|re: '^/(ws|socket|wss?|gate|c2)/?$'
+    score: 25
+    severity: high
+    role: c2
+    attack: [T1071.001]
+    behavior: Keeps a WebSocket open to its server (interactive C2 channel)
+
+  - id: odd_user_agent
+    name: Unusual HTTP client
+    event: http
+    match:
+      any:
+        - ua: ""
+        - ua|re: '^(Mozilla/4\.0 \(compatible; MSIE [5-7]\.|python|curl|wget|Go-http-client|WinHttp|AutoIt|Java/|libcurl|PowerShell|WindowsPowerShell|Microsoft BITS|aria2|Wininet)'
+        - ua|re: '^[A-Za-z0-9]{1,12}$'
+      not: { dest|in: $known_good }
+    score: 10
+    severity: low
+    role: c2
+    attack: [T1071.001]
+
+  - id: dga_like_domain
+    name: Random-looking domain
+    event: dns
+    match: { dga|gte: 0.75 }
+    score: 10
+    severity: low
+    role: c2
+    attack: [T1568.002]
+
+  - id: random_subdomain
+    name: Long random-looking sub-domain
+    event: dns
+    match: { name|re: '(^|\.)[0-9a-f-]{24,}\.' }
+    score: 10
+    severity: low
+    role: c2
+    attack: [T1568]
+
+  - id: suspicious_tld
+    name: Domain under a TLD heavily abused by malware
+    event: dns
+    match: { tld|in: $suspicious_tlds }
+    score: 5
+    severity: low
+    role: infra
+
+  - id: self_signed_cert
+    name: Self-signed TLS certificate
+    event: tls
+    match: { self_signed: true, public: true }
+    score: 15
+    severity: medium
+    role: c2
+    attack: [T1573.002]
+
+  - id: tls_without_sni
+    name: TLS to a public IP without server name
+    event: tls
+    match: { no_sni: true, public: true }
+    score: 10
+    severity: low
+    role: c2
+    attack: [T1573.002]
+
+  # --- reconnaissance and evasion ---------------------------------------------------------------------
+  - id: ip_check
+    name: Public IP / geolocation lookup
+    event: [dns, tls, http]
+    match: { dest|in: $ip_check }
+    include_known_good: true
+    score: 15
+    severity: medium
+    role: recon
+    attack: [T1016, T1614]
+    behavior: Looks up its own public IP / location
+
+  - id: sandbox_check
+    name: Hosting / proxy check (sandbox detection)
+    event: http
+    match: { query|re: '(fields=[^&]*(hosting|proxy)|hosting|is_?proxy)' }
+    score: 30
+    severity: high
+    role: evasion
+    attack: [T1497.001]
+    behavior: Asks an IP service whether it runs in a datacenter (sandbox check)
+
+  # --- exfiltration ------------------------------------------------------------------------------------
+  - id: base64_upload
+    name: Base64-encoded data sent to the server
+    event: http
+    match: { decoded_names|count_gte: 1, method: [POST, PUT] }
+    score: 15
+    severity: medium
+    role: exfil
+    attack: [T1132.001]
+    behavior: Encodes what it sends in base64
+
+  - id: c2_target_list
+    name: C2 hands out a list of browsers / wallets / extensions to steal
+    event: decoded
+    match:
+      direction: in
+      text|re: '(MetaMask|Exodus|Electrum|wallet\.dat|Login Data|Web Data|\\User Data|Coinbase|Phantom|TronLink|Binance)'
+    score: 25
+    severity: critical
+    role: c2
+    attack: [T1555.003, T1005]
+    behavior: Receives from the C2 the list of browsers, wallets and extensions to raid
+
+  - id: credentials_exfil
+    name: Credentials or browser data leaving the host
+    event: [upload, decoded, smtp, websocket]
+    match:
+      not: { direction: in }
+      text|re: '(password[:=\s]|passwd|login:|\bcookies?\b|Login Data|wallet|seed phrase|credit ?card|\bcard: ?\d|autofill|\.default-release|\bPW_|keychain|TRUE\t/\t)'
+    score: 40
+    severity: critical
+    role: exfil
+    attack: [T1041, T1555.003, T1539]
+    behavior: Steals credentials, cookies or card data
+
+  - id: sysinfo_exfil
+    name: System profile sent out
+    event: [upload, decoded, smtp, raw, websocket]
+    match:
+      not: { direction: in }
+      text|re: '(HWID|Computer ?Name|User ?Name|System Summary|Windows 1[01]|OS ?:|Processor|Installed (Apps|Software)|Display Resolution|MachineGuid)'
+    score: 20
+    severity: high
+    role: recon
+    attack: [T1082, T1041]
+    behavior: Collects and sends a system profile
+
+  - id: bot_registration
+    name: Bot registration (machine id, OS, antivirus) sent to the server
+    event: [upload, decoded, raw, websocket]
+    match:
+      not: { direction: in }
+      text|re: '(?=.*\b(hwid|bot_?id|machine_?id|uuid)\b)(?=.*\b(antivirus|av|os|computer|hostname|user(name)?)\b)'
+    score: 30
+    severity: critical
+    role: c2
+    attack: [T1082, T1518.001]
+    behavior: Registers the infected machine with its C2 (identifier, system, installed antivirus)
+
+  - id: screenshot_exfil
+    name: Screenshot uploaded
+    event: [upload, decoded]
+    match:
+      any:
+        - text|re: '(screenshot|screen\.(jpg|png|bmp))'
+        - file_type: [jpeg, png, bmp]
+    score: 20
+    severity: high
+    role: exfil
+    attack: [T1113, T1041]
+    behavior: Takes and uploads screenshots
+
+  - id: file_upload_form
+    name: Files uploaded through an HTTP form
+    event: http
+    match:
+      method: POST
+      any:
+        - form_files|count_gte: 1
+        - form_names|contains: [file]
+      not: { dest|in: $known_good }
+    score: 10
+    severity: medium
+    role: exfil
+    attack: [T1041]
+
+  - id: bulk_upload
+    name: Bulk upload to an unknown server
+    event: upload
+    match: { req_len|gte: 100000 }
+    score: 15
+    severity: medium
+    role: exfil
+    attack: [T1041]
+    behavior: Uploads a large amount of data
+
+  - id: ftp_exfil
+    name: Files uploaded over FTP
+    event: ftp
+    match: { uploads|count_gte: 1 }
+    score: 35
+    severity: critical
+    role: exfil
+    attack: [T1048.003]
+    behavior: Uploads files over clear-text FTP
+
+  - id: ftp_cleartext_login
+    name: Clear-text FTP login
+    event: ftp
+    match: { user|re: '.' }
+    score: 10
+    severity: low
+    role: exfil
+    attack: [T1048.003]
+
+  - id: smtp_from_workstation
+    name: Workstation speaking SMTP
+    event: smtp
+    match: { public: true }
+    score: 25
+    severity: high
+    role: exfil
+    attack: [T1048.003, T1071.003]
+    behavior: Sends e-mail directly (typical of AgentTesla-style exfiltration)
+
+  - id: agenttesla_report
+    name: AgentTesla-style stolen-data report
+    event: [upload, smtp, ftp]
+    match:
+      any:
+        - text|re: 'Time: .*User Name: .*Computer Name:'
+        - uploads|re: '^(PW|KL|SC|CO)_.*_\d{4}_\d{2}_\d{2}'
+        - subject|re: '^(PW|KL|SC|CO)_'
+    score: 30
+    severity: critical
+    role: exfil
+    family: AgentTesla / Origin Logger
+    attack: [T1048.003]
+
+  - id: stealc_gate_fields
+    name: StealC-style registration (hwid + build form fields)
+    event: http
+    match: { form_names|has_all: [hwid, build], method: POST }
+    score: 30
+    severity: critical
+    role: c2
+    family: StealC
+    attack: [T1071.001]
+
+  - id: lumma_handshake
+    name: Lumma Stealer C2 handshake (act=life / act=recive_message)
+    event: http
+    match: { method: POST, body_text|re: '^act=(life|recive_message|receive_message)\b' }
+    score: 45
+    severity: critical
+    role: c2
+    attack: [T1071.001]
+    family: Lumma Stealer
+    behavior: Checks in with its C2 using the Lumma protocol (act=life, then asks for its configuration)
+
+  - id: dcrat_gate
+    name: DCRat gate request (MD5-named parameters on a .php gate)
+    event: http
+    match: { method: GET, path|re: '\.php$', query|re: '(^|&)[0-9a-f]{32}=[0-9a-f]{32}&[0-9a-f]{32}=' }
+    score: 45
+    severity: critical
+    role: c2
+    attack: [T1071.001]
+    family: DCRat
+    behavior: Polls its C2 through a .php gate with MD5-named parameters and reversed base64 values (DCRat)
+
+  - id: remus_registration
+    name: Remus stealer registration (tag + hwid)
+    event: http
+    match: { method: POST, body_text|re: '^tag=[0-9a-f]{16,64}&(exp=\d+&)?hwid=[0-9a-f]{16,64}' }
+    score: 45
+    severity: critical
+    role: c2
+    attack: [T1071.001, T1082]
+    family: Remus (64-bit Lumma lineage)
+    behavior: Registers with its C2 sending the campaign tag and the machine ID (Remus stealer)
+
+  - id: lumma_fields
+    name: Lumma-style upload (uid / pid / hwid / file form fields)
+    event: http
+    match: { form_names|has_all: [uid, pid, hwid], method: POST }
+    score: 30
+    severity: critical
+    role: exfil
+    family: Lumma Stealer
+    attack: [T1041]
+
+  # --- live mode: processes ---------------------------------------------------------------------------
+  - id: quiet_process_network
+    name: Network traffic from a program that should not use the network
+    event: [conn, http, tls, dns, udp, conn_failed]
+    match: { process|in: $quiet_processes, not: { dest|in: $known_good } }
+    score: 40
+    severity: critical
+    role: c2
+    attack: [T1055, T1218]
+    behavior: A system program that never needs the Internet (MSBuild, RegAsm, notepad...) is talking to a server - typical of code injected into it
+
+  - id: injection_target_network
+    name: Busy system process contacts an unknown server
+    event: [conn, http, tls, conn_failed]
+    match: { process|in: $injection_targets, not: { dest|in: $known_good }, public: true }
+    score: 15
+    severity: medium
+    role: c2
+    attack: [T1055]
+
+  - id: script_host_network
+    name: Network traffic from a script host or download tool
+    event: [conn, http, tls, conn_failed]
+    match: { process|in: $script_hosts, not: { dest|in: $known_good } }
+    score: 20
+    severity: high
+    role: delivery
+    attack: [T1059, T1105]
+    behavior: A script host (PowerShell, wscript, mshta...) downloads or talks to a server
+
+  - id: script_downloads_image
+    name: Script host downloads an image (payload hidden in it)
+    event: http
+    match:
+      process|in: $script_hosts
+      path|re: '(?i)\.(jpe?g|png|gif|bmp|webp|ico)$'
+      not: { dest|in: $known_good }
+    score: 30
+    severity: critical
+    role: delivery
+    attack: [T1027.003, T1105]
+    behavior: Downloads an image to extract the next stage hidden inside it (base64 between markers or steganography)
+
+  - id: script_host_file_hosting
+    name: Script host downloads from a file-hosting service
+    event: [http, tls]
+    match: { process|in: $script_hosts, dest|in: $file_hosting }
+    include_known_good: true
+    score: 30
+    severity: critical
+    role: delivery
+    attack: [T1105, T1102]
+    behavior: A script (PowerShell, wscript...) fetches its next stage from Google Drive, Dropbox, Discord CDN...
+
+  - id: powershell_from_pipe
+    name: PowerShell reads its commands from a pipe
+    event: process
+    match:
+      process: [powershell.exe, pwsh.exe]
+      in_tree: true
+      cmdline|re: '(?i)powershell(\.exe)?"?\s+(-\w+\s+)*-\s*$'
+    score: 30
+    severity: high
+    role: evasion
+    attack: [T1059.001, T1027.010]
+    behavior: Feeds PowerShell its script through stdin (cmd "echo %VAR% | powershell -") so no command line reveals it (GuLoader-style)
+
+  - id: user_folder_process_network
+    name: Program running from a user folder talks to the network
+    event: [conn, http, tls]
+    match:
+      process_path|re: '\\(AppData|Temp|Downloads|Desktop|Users\\Public|ProgramData)\\'
+      not: { dest|in: $known_good }
+    score: 10
+    severity: low
+    role: c2
+    attack: [T1071]
+
+  - id: tree_unknown_destination
+    name: The sample's processes contact an unknown server
+    event: [conn, conn_failed, tls, http, udp, dns]
+    match: { in_tree: true, not: { dest|in: $known_good } }
+    score: 20
+    severity: high
+    role: c2
+    attack: [T1071]
+    behavior: The sample (or a process it started or injected) talks to a server of its own
+
+  - id: dropped_executable_run
+    name: Runs an executable it dropped in a user folder
+    event: process
+    match:
+      in_tree: true
+      is_root: false
+      process_path|re: '\\(AppData|Temp|Users\\Public|ProgramData)\\'
+    score: 20
+    severity: high
+    role: delivery
+    attack: [T1204.002, T1036.005]
+    behavior: Drops an executable in a user folder and runs it
+
+  - id: spawns_injection_host
+    name: Starts a .NET / system utility often used as injection host
+    event: process
+    match: { process|in: $quiet_processes, parent_in_tree: true, not: { process: conhost.exe } }
+    score: 25
+    severity: high
+    role: evasion
+    attack: [T1055.012, T1218]
+    behavior: Launches a legitimate system program to hide inside it (MSBuild, RegAsm, InstallUtil...)
+
+  - id: spawns_system_tools
+    name: Runs system tools
+    event: process
+    match: { process|in: $system_tools, in_tree: true, not: { process: conhost.exe } }
+    score: 10
+    severity: medium
+    role: evasion
+    attack: [T1059]
+    behavior: Runs command-line system tools
+
+  - id: persistence_cmdline
+    name: Persistence through scheduled task / Run key / service
+    event: process
+    match:
+      in_tree: true
+      cmdline|re: '(schtasks(\.exe)?"?\s+/create|\\CurrentVersion\\Run|Register-ScheduledTask|New-ScheduledTask|\bsc(\.exe)?"?\s+create|Startup\\)'
+    score: 30
+    severity: high
+    role: evasion
+    attack: [T1053.005, T1547.001, T1543.003]
+    behavior: Installs itself to survive a reboot
+
+  - id: scheduled_task_registered
+    name: Scheduled task registered during the session
+    event: task
+    match: { task_command|re: '(?i)(\\Users\\|\\ProgramData\\|\\Temp\\|%(LOCAL)?APPDATA%|%TEMP%|%PUBLIC%|\\AppData\\|wscript|cscript|mshta|powershell|cmd(\.exe)?$|rundll32|regsvr32)' }
+    score: 30
+    severity: high
+    role: evasion
+    attack: [T1053.005]
+    behavior: Installs itself to survive a reboot
+
+  - id: sample_relaunched_by_windows
+    name: Copy of the sample started again by Windows (persistence)
+    event: process
+    match:
+      copy_of_sample: true
+      parent: [svchost.exe, taskeng.exe, taskhostw.exe, explorer.exe, userinit.exe, wmiprvse.exe, runonce.exe]
+    score: 35
+    severity: critical
+    role: evasion
+    attack: [T1053.005, T1547.001]
+    behavior: A copy of itself is started again by Windows (scheduled task or Run key) - it survives reboots
+
+  - id: sample_copied
+    name: Runs a copy of itself from another folder
+    event: process
+    match: { copy_of_sample: true }
+    score: 15
+    severity: high
+    role: evasion
+    attack: [T1036, T1074.001]
+    behavior: Copies itself to another folder and runs from there
+
+  - id: defense_evasion_cmdline
+    name: Turns off defences or deletes backups
+    event: process
+    match:
+      in_tree: true
+      cmdline|re: '(Add-MpPreference|Set-MpPreference|ExclusionPath|DisableRealtimeMonitoring|vssadmin(\.exe)?"?\s+delete|wbadmin(\.exe)?"?\s+delete|shadowcopy\s+delete|bcdedit.*(recoveryenabled|bootstatuspolicy)|netsh\s+advfirewall\s+set.*off)'
+    score: 35
+    severity: critical
+    role: evasion
+    attack: [T1562.001, T1490]
+    behavior: Disables Defender / firewall or deletes shadow copies
+
+  - id: encoded_powershell
+    name: Encoded or download-and-run PowerShell
+    event: process
+    match:
+      in_tree: true
+      cmdline|re: '(\s-e(nc|ncodedcommand)?\s+[A-Za-z0-9+/=]{20,}|FromBase64String|\bIEX\b|Invoke-Expression|DownloadString|DownloadFile|Net\.WebClient|Invoke-WebRequest|\biwr\b|Start-BitsTransfer)'
+    score: 25
+    severity: high
+    role: delivery
+    attack: [T1059.001, T1027]
+    behavior: Runs obfuscated or download-and-execute PowerShell
+
+  - id: stops_update_and_security_services
+    name: Stops Windows Update / security services
+    event: process
+    match:
+      in_tree: true
+      cmdline|re: '(\bsc(\.exe)?"?\s+(stop|config|delete)\s+"?(wuauserv|UsoSvc|WaaSMedicSvc|bits|dosvc|WinDefend|WdNisSvc|Sense|SecurityHealthService|eventlog|wscsvc|mpssvc)|wusa(\.exe)?"?\s+/uninstall|Stop-Service\s+.*(wuauserv|WinDefend|bits))'
+    score: 30
+    severity: high
+    role: evasion
+    attack: [T1489, T1562.001]
+    behavior: Stops Windows Update, Defender or the event log so that it is not removed or noticed
+
+  - id: keeps_machine_awake
+    name: Disables sleep and hibernation
+    event: process
+    match: { in_tree: true, cmdline|re: 'powercfg(\.exe)?"?\s+/(x|change)\s+-?(standby|hibernate)-timeout-(ac|dc)\s+0' }
+    score: 15
+    severity: medium
+    role: evasion
+    attack: [T1496]
+    family: Coin miner
+    behavior: Keeps the computer always on (typical of coin miners)
+
+  - id: hidden_browser_started
+    name: Starts a browser with no window or with remote debugging
+    event: process
+    match:
+      process: [msedge.exe, chrome.exe, brave.exe, opera.exe, vivaldi.exe, yandex.exe, browser.exe, firefox.exe]
+      parent_in_tree: true
+      cmdline|re: '(--headless|--no-startup-window|--remote-debugging-(port|pipe)|--remote-allow-origins|--silent-launch|--window-position=-\d|--start-minimized|-marionette)'
+    score: 35
+    severity: critical
+    role: exfil
+    attack: [T1555.003, T1185]
+    behavior: Drives an invisible browser to read its cookies and saved passwords (bypasses app-bound encryption)
+
+  - id: cobalt_strike_config
+    name: Cobalt Strike beacon configuration in memory
+    event: memory
+    match: { config_family: Cobalt Strike }
+    score: 80
+    severity: critical
+    role: c2
+    attack: [T1071, T1055]
+    family: Cobalt Strike
+    behavior: Runs a Cobalt Strike beacon (its configuration - C2, sleep, pipe, watermark - was read from memory)
+
+  - id: spawns_explorer
+    name: Starts a new explorer.exe (injection host)
+    event: process
+    match: { process: explorer.exe, parent_in_tree: true }
+    score: 25
+    severity: high
+    role: evasion
+    attack: [T1055.012]
+    behavior: Starts its own explorer.exe to hide inside it (common with coin miners and loaders)
+
+  - id: c2_domain_rotation
+    name: Rotates through several C2 domains
+    event: fanout
+    match: { kind: domain-rotation, count|gte: 3 }
+    score: 30
+    severity: critical
+    role: c2
+    attack: [T1008, T1568]
+    behavior: Tries a list of C2 domains one after the other until one answers
+
+  - id: delay_execution
+    name: Delays itself with ping / timeout
+    event: process
+    match: { in_tree: true, cmdline|re: '(ping(\.exe)?\s.*-n\s+\d+|timeout(\.exe)?\s+/t\s+\d+|Start-Sleep)' }
+    score: 10
+    severity: low
+    role: evasion
+    attack: [T1497.003]
+
+  - id: self_delete
+    name: Deletes its own file
+    event: process
+    match: { in_tree: true, cmdline|re: '(del\s+(/f\s+)?(/q\s+)?"?[^"]*\.(exe|dll|js|vbs|bat)|Remove-Item.*\.(exe|dll))' }
+    score: 15
+    severity: medium
+    role: evasion
+    attack: [T1070.004]
+
+  - id: remote_thread
+    name: Thread created inside another process
+    event: inject
+    match: { kind: remote_thread }
+    score: 40
+    severity: critical
+    role: evasion
+    attack: [T1055]
+    behavior: Code was injected into this process from another one
+
+  - id: injects_into_other_process
+    name: Creates threads in other processes
+    event: inject
+    match: { kind: remote_thread_creator }
+    score: 40
+    severity: critical
+    role: evasion
+    attack: [T1055]
+    behavior: Injects code into other processes
+
+  - id: process_hollowing
+    name: Process hollowing (image replaced in memory)
+    event: memory
+    match: { kind: [hollowing, image_mismatch, image_modified] }
+    score: 60
+    severity: critical
+    role: evasion
+    attack: [T1055.012]
+    behavior: Runs inside a hollowed copy of a legitimate program
+
+  - id: pe_in_private_memory
+    name: PE image in memory not loaded from a file
+    event: memory
+    match: { kind: pe_in_memory }
+    score: 45
+    severity: critical
+    role: evasion
+    attack: [T1055.001, T1620]
+    behavior: Holds an executable image that was not loaded from a file (reflective loading / injection)
+
+  - id: unbacked_thread
+    name: Thread running outside any module
+    event: memory
+    match: { kind: unbacked_thread }
+    score: 35
+    severity: high
+    role: evasion
+    attack: [T1055]
+    behavior: Runs a thread from injected code
+
+  - id: unbacked_exec_memory
+    name: Executable memory without a backing file
+    event: memory
+    match: { kind: unbacked_exec }
+    score: 5
+    severity: low
+    role: evasion
+    attack: [T1055]
+
+  # --- correlations ------------------------------------------------------------------------------------
+  - id: chain_payload_then_c2
+    name: Payload downloaded, then C2 activity
+    requires:
+      - [pe_download, script_download, archive_download, blockchain_rpc]
+      - [http_post_raw_ip, raw_on_web_port, raw_high_port, beacon, heartbeat, rat_ascii_length_framing, netsupport_rat]
+    score: 15
+    severity: high
+    role: c2
+    behavior: Infection chain - delivery followed by command and control
+
+  - id: chain_etherhiding_payload
+    name: Blockchain lookup followed by contact with abused-TLD domains
+    requires:
+      - [blockchain_rpc, blockchain_testnet]
+      - [suspicious_tld, large_download_abused_tld, code_hosting_raw]
+    score: 20
+    severity: high
+    role: delivery
+    family: Blockchain dead drop (EtherHiding-style)
+    behavior: Infection chain - smart-contract lookup, then the payload servers it pointed to
+
+  - id: chain_injected_then_network
+    name: Injected process talks to the network
+    requires:
+      - [process_hollowing, pe_in_private_memory, unbacked_thread, remote_thread]
+      - [quiet_process_network, http_post_raw_ip, raw_on_web_port, raw_high_port, beacon, heartbeat, credentials_exfil, ftp_exfil, smtp_from_workstation, messaging_api, ip_check]
+    score: 25
+    severity: critical
+    role: c2
+    behavior: The injected code is the one doing the network activity (C2 / exfiltration from inside a legitimate process)
+
+  - id: chain_recon_then_exfil
+    name: Recon followed by data theft
+    requires:
+      - [ip_check, sandbox_check, sysinfo_exfil]
+      - [credentials_exfil, ftp_exfil, smtp_from_workstation, messaging_api, screenshot_exfil]
+    score: 15
+    severity: critical
+    role: exfil
+    behavior: Profiles the victim, then sends stolen data out
