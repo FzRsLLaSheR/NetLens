@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import math
+import ntpath
+import os
 import re
 import urllib.parse
 from collections import Counter, defaultdict
@@ -13,7 +15,7 @@ from statistics import mean, pstdev
 
 from . import decode
 from .flows import Capture, Flow, is_public
-from .protocols import http, mail_ftp, raw, tls
+from .protocols import http, mail_ftp, raw, tls, xworm
 
 TWO_LEVEL = {"co.uk", "com.au", "co.jp", "com.br", "co.in", "com.cn", "com.tr", "co.za", "com.mx", "org.uk",
              "net.au", "com.ar", "co.kr", "com.sg", "com.hk", "com.ua", "co.id", "com.pl", "com.vn"}
@@ -125,7 +127,8 @@ class Analyzer:
                 "in_tree": pid in self.live.get("tree", set()) or (p is not self.procs.get(pid) and bool(p.get("in_tree"))),
                 "is_root": pid in self.live.get("roots", set()),
                 "parent_in_tree": p.get("ppid") in self.live.get("tree", set()),
-                "copy_of_sample": p.get("copy_of_sample", False), "link": p.get("link", "")}
+                "copy_of_sample": p.get("copy_of_sample", False), "link": p.get("link", ""),
+                "same_image_as_parent": bool(p.get("path")) and (p.get("path") or "").lower() == (parent.get("path") or "").lower()}
 
     def is_local(self, ip: str) -> bool:
         if self.local_nets:
@@ -147,6 +150,8 @@ class Analyzer:
         if self.live:
             self._dns_owners()
             self._processes()
+            self._runpe_and_copies()
+            self._evasion()
         self._beacons()
         self._failed_bursts()
         self._fanout()
@@ -229,7 +234,10 @@ class Analyzer:
         roots = sorted(self.live.get("roots", set()))
         for t in self.live.get("tasks") or []:
             # a task registered while the sample ran (by schtasks or straight through the Task Scheduler API)
-            pid = t.get("by_pid") if t.get("by_pid") in self.procs else (roots[0] if roots else None)
+            pid = t.get("by_pid") if t.get("by_pid") in self.procs else self._task_creator(t, tree, roots)
+            if pid in self.procs and (self.procs[pid].get("name") or "").lower() == "schtasks.exe" \
+                    and self.procs[pid].get("ppid") in tree:
+                pid = self.procs[pid]["ppid"]        # schtasks only carries out what its parent asked for
             label = proc_label(self.procs.get(pid, {}).get("name", ""), pid) if pid is not None else ""
             self.emit("task", None, f"Scheduled task {t['name']}: {t['command']} {t.get('arguments', '')}".rstrip()
                       + f" ({', '.join(t.get('triggers') or []) or 'no trigger'})", "", time=t.get("time", 0),
@@ -254,18 +262,222 @@ class Analyzer:
                 self.emit("inject", None, f"{clabel} created a thread in {label} (injection)", "", time=t,
                           actor=clabel, kind="remote_thread_creator", injector=clabel, target=label,
                           **self.proc_fields(creator))
+            injectors = list(p.get("injected_by", []))
+            parent = self.procs.get(p.get("ppid"), {})
+            hollowed = any(fd["kind"] in ("hollowing", "image_mismatch", "image_modified")
+                           for fd in p.get("findings", []))
+            if hollowed and not injectors and p.get("start") and p.get("ppid") in tree:
+                # the image of a process is replaced by whoever created it suspended: its parent
+                injectors = [p["ppid"]]
+                p["injected_by"] = injectors             # the report shows it too
+            self_copy = bool(parent.get("path")) and (parent.get("path") or "").lower() == (p.get("path") or "").lower()
+            root_paths = {(self.procs.get(r, {}).get("path") or "").lower() for r in self.live.get("roots", set())}
+            # code found in the sample's own process (not put there by another one): unpacking, not injection
+            own_image = not injectors and not p.get("remote_threads") and \
+                (pid in self.live.get("roots", set()) or (p.get("path") or "").lower() in root_paths - {""}
+                 or bool(p.get("copy_of_sample")))
             for fd in p.get("findings", []):
                 if fd["kind"] == "unbacked_exec" and pid not in tree:
                     continue
                 an = fd.get("analysis") or {}
                 extra = f" - {an.get('machine', '')} {an.get('type', '')}{' .NET' if an.get('dotnet') else ''}" \
                     if an.get("machine") else ""
-                self.emit("memory", None, f"{label}: {fd['detail']}{extra}", "", time=fd.get("time", 0),
+                if an.get("pdb"):
+                    extra += f", PDB {an['pdb']}"
+                if an.get("packer_traits"):
+                    extra += f", packed ({', '.join(an['packer_traits'])})"
+                if an.get("embedded"):
+                    extra += f", carries {', '.join(an['embedded'])}"
+                how = ""
+                if fd["kind"] in ("hollowing", "image_mismatch", "image_modified") and injectors:
+                    plabel = proc_label(self.procs.get(injectors[0], {}).get("name", "?"), injectors[0])
+                    how = (f" (a copy of its own program started suspended by {plabel} and replaced in memory)"
+                           if self_copy and injectors[0] == p.get("ppid") else f" (by {plabel})")
+                detail = fd["detail"]
+                if own_image and fd["kind"] in ("unbacked_thread", "pe_in_memory"):
+                    detail = detail.replace("(injected code)", "(the sample's own unpacked code)")
+                self.emit("memory", None, f"{label}: {detail}{how}{extra}", "", time=fd.get("time", 0),
                           actor=label, kind=fd["kind"], severity=fd["severity"], dump=fd.get("dump", ""),
+                          sha256=fd.get("sha256", ""), filename=("memory dump " + ntpath.basename(fd["dump"])) if fd.get("dump") else "",
                           config_family=(fd.get("config") or {}).get("family", ""),
                           config=(fd.get("config") or {}).get("summary", ""),
+                          self_copy=self_copy and fd["kind"] == "hollowing",
+                          pdb=an.get("pdb", ""), packer_traits=an.get("packer_traits") or [],
+                          embedded=an.get("embedded") or [],
+                          own_image=own_image and fd["kind"] not in ("hollowing", "image_mismatch", "image_modified"),
+                          antivm_products=sorted({x[0] for x in fd.get("antivm_strings") or []
+                                                  if x[0] != "debugger checks"}),
+                          antivm_text=" | ".join(f"{x[0]}: {x[1]}" for x in (fd.get("antivm_strings") or [])[:30]),
                           injected_by=[proc_label(self.procs.get(c, {}).get("name", "?"), c)
-                                       for c in p.get("injected_by", [])], **fields)
+                                       for c in injectors], **fields)
+
+    def _evasion(self):
+        """Anti-VM / anti-sandbox checks of the sample: the keys, files and WMI classes it looked at (ETW), the
+        strings of such checks in the sample file, and whether it then stopped without any network activity."""
+        from . import antivm
+        tree = self.live.get("tree", set())
+        roots = sorted(self.live.get("roots", set()))
+        probes = self.live.get("probes") or []
+        exposure = self.live.get("vm_exposure") or []
+        present = {x["value"].lower() for x in exposure}
+        hw = [x for x in exposure if x["check"] in ("hardware string", "MAC address")]
+        checks, seen_vm = [], []
+        for pr in probes:
+            pid = pr.get("pid")
+            label = proc_label(pr.get("process", "?"), pid)
+            fields = self.proc_fields(pid)
+            if pr["kind"] == "wmi":
+                ns, _, query = pr["target"].partition(": ")
+                pr = dict(pr)
+                pr["product"], pr["what"] = antivm.wmi(query) or ("other", "")
+                self.emit("wmi", None, f"{label} WMI query ({ns}): {query}" + (f"  [x{pr['count']}]" if pr["count"] > 1 else ""),
+                          "", time=pr["time"], actor=label, namespace=ns, query=query, purpose=pr["product"],
+                          wmi_class=pr["what"], count=pr["count"], **fields)
+                if pr["product"] in ("hardware profiling", "VM vendor names"):
+                    checks.append(pr)
+                    if hw and pr["product"] == "VM vendor names" or (hw and re.search(
+                            r"win32_(computersystem|bios|baseboard|diskdrive|videocontroller|networkadapter)", query, re.I)):
+                        seen_vm.append(f"WMI {pr['what']} (this VM shows: {', '.join(x['value'] for x in hw[:3])})")
+                continue
+            found = pr.get("found")
+            if found is None and pr["kind"] == "file":
+                found = pr["target"].lower() in present or any(pr["target"].lower().endswith(v.split(":", 1)[-1])
+                                                                for v in present if v[1:3] == ":\\")
+            state = {True: "present on this VM", False: "not found on this VM", None: ""}[found] \
+                if pr["product"] != "generic" else ""
+            self.emit("probe", None, f"{label} checked {pr['kind']} {pr['target']} ({pr['product']}: {pr['what']})"
+                      + (f" - {state}" if state else ""), "", time=pr["time"], actor=label, kind=pr["kind"],
+                      target=pr["target"], product=pr["product"], check=pr["what"], found=found,
+                      generic=pr["product"] == "generic", count=pr["count"], **fields)
+            checks.append(pr)
+            if found and pr["product"] != "generic":
+                seen_vm.append(f"{pr['kind']} {pr['target']}")
+        sample_strings = []
+        for smp in self.live.get("samples") or []:
+            st = [x for x in smp.get("antivm_strings") or []]
+            if st and smp.get("pid") in self.procs:
+                label = proc_label(self.procs[smp["pid"]].get("name", ""), smp["pid"])
+                prods = sorted({x[0] for x in st if x[0] != "debugger checks"})
+                sample_strings += st
+                self.emit("static", None, f"{label}: anti-VM / anti-analysis strings in the sample file: "
+                          + ", ".join(f"{a}: {b}" for a, b in st[:12]), "", time=smp.get("time", 0), actor=label,
+                          antivm_products=prods, antivm_text=" | ".join(f"{a}: {b}" for a, b in st[:30]),
+                          **self.proc_fields(smp["pid"]))
+        if not roots:
+            return
+        tp = [self.procs[p] for p in tree if p in self.procs]
+        net = any(f.process is not None and f.process.pid in tree and f.server[1] not in (53, 5353)
+                  for f in self.cap.order)
+        quiet = bool(tp) and all(p.get("end") for p in tp) and not net
+        real = [c for c in checks if antivm.is_antivm(c["product"])]
+        generic = [c for c in checks if c["product"] == "generic"]
+        n = len(real) + (len(generic) if len(generic) >= 2 or real else 0)
+        if not n and not quiet:
+            return
+        root = roots[0]
+        label = proc_label(self.procs.get(root, {}).get("name", ""), root)
+        end = max((p.get("end") or 0) for p in tp) if tp else 0
+        products = sorted({c["product"] for c in real if c["product"] in antivm.SEVERE or c["product"] == "analysis tools"}
+                          | {x[0] for x in sample_strings if x[0] in antivm.SEVERE})
+        self.emit("evasion", None, f"{label}: {n} anti-VM / anti-sandbox check(s) seen"
+                  + (f" ({', '.join(products)})" if products else "")
+                  + ("; then the sample stopped without any network activity" if quiet else ""), "",
+                  time=end or (checks[-1]["time"] if checks else 0), actor=label, vm_checks=n, products=products,
+                  quiet_exit=quiet, seen_vm=seen_vm, exposure=[f"{x['check']}: {x['value']}" for x in exposure],
+                  **self.proc_fields(root))
+
+    def _implant_keys(self) -> list[str]:
+        """Traffic keys from the implant configurations read in memory (XWorm...)."""
+        keys = []
+        for p in self.procs.values():
+            for fd in p.get("findings", []):
+                k = ((fd.get("config") or {}).get("config") or {}).get("key")
+                if k and k not in keys:
+                    keys.append(k)
+        return keys
+
+    def _xworm(self, f, up: bytes, down: bytes):
+        res = xworm.decrypt_stream(up, down, self._implant_keys())
+        if not res:
+            return
+        f.info["decrypted"] = f"XWorm (key {res['key']})"
+        sep, seen = res["separator"], {}
+        for direction, msgs in (("out", res["up"]), ("in", res["down"])):
+            for m in msgs:
+                cmd = xworm.command(m, sep)
+                seen.setdefault((direction, cmd), [m, 0])[1] += 1
+        for (direction, cmd), (m, n) in list(seen.items())[:30]:
+            text = m.decode("utf-8", "replace").replace(sep, " | ") if sep else m.decode("utf-8", "replace")
+            self._decoded(f, "XWorm C2", (text + (f"   [x{n}]" if n > 1 else "")).encode(),
+                          how=f"AES-ECB, key {res['key']}", direction=direction)
+            self.events[-1].fields.update(c2_family="XWorm", c2_command=cmd, c2_key=res["key"], c2_separator=sep,
+                                          c2_count=n)
+
+    def _runpe_and_copies(self):
+        """Hollowing retried (children of the same program that die at once next to the one that was hollowed),
+        and the copies of the sample on disk, charged once to the process that installed them."""
+        tree = self.live.get("tree", set())
+        roots = sorted(self.live.get("roots", set()))
+        kids: dict[int, list] = defaultdict(list)
+        for pid, p in self.procs.items():
+            if pid in tree and p.get("start"):
+                kids[p.get("ppid")].append((p["start"], pid, p))
+        for ppid, ch in kids.items():
+            parent = self.procs.get(ppid, {})
+            same = sorted(c for c in ch if (c[2].get("path") or "").lower() == (parent.get("path") or "").lower()
+                          or not c[2].get("path"))
+            hollow = [c for c in same if any(fd["kind"] in ("hollowing", "image_mismatch", "image_modified")
+                                             for fd in c[2].get("findings", []))]
+            failed = [c for c in same if c[2].get("exit_code") in (0xFFFFFFFF, -1) and c[2].get("end")
+                      and c[2]["end"] - c[0] <= 3 and not c[2].get("findings")]
+            if not hollow or not failed:
+                continue
+            near = [f for f in failed if any(abs(h[0] - f[0]) <= 10 for h in hollow)]
+            if not near:
+                continue
+            plabel = proc_label(parent.get("name", "?"), ppid)
+            for f in near:
+                f[2]["link"] = (f[2].get("link") or "") + ("; " if f[2].get("link") else "") + \
+                    "failed hollowing attempt (killed right after creation)"
+            names = ", ".join(proc_label(f[2].get("name", "?"), f[1]) for f in near)
+            hl = proc_label(hollow[0][2].get("name", "?"), hollow[0][1])
+            self.emit("inject", None, f"{plabel} retried hollowing: {names} killed right after creation (exit "
+                                      f"0xFFFFFFFF), then {hl} hollowed", "", time=near[0][0], actor=plabel,
+                      kind="hollowing_retry", attempts=len(near) + 1, target=hl, **self.proc_fields(ppid))
+        # copies of the sample
+        copies: dict[str, list] = defaultdict(list)
+        for pid, p in self.procs.items():
+            if pid in tree and p.get("copy_of_sample") and p.get("path"):
+                copies[p["path"].lower()].append((p.get("start") or 0, pid, p))
+        tasks = self.live.get("tasks") or []
+        for path, runs in copies.items():
+            runs.sort()
+            installer = None
+            for t in tasks:
+                cmd = os.path.expandvars((t.get("command") or "").strip('"')).lower() if os.name == "nt" else \
+                    (t.get("command") or "").strip('"').lower()
+                if cmd == path:
+                    installer = self._task_creator(t, tree, roots) if t.get("by_pid") not in self.procs else t["by_pid"]
+                    if installer in self.procs and (self.procs[installer].get("name") or "").lower() == "schtasks.exe":
+                        installer = self.procs[installer].get("ppid")
+            if installer is None:
+                installer = roots[0] if roots else runs[0][1]
+            ilabel = proc_label(self.procs.get(installer, {}).get("name", "?"), installer)
+            p = runs[0][2]
+            self.emit("copy", None, f"{ilabel} copied the sample to {p['path']} (started {len(runs)} time(s))", "",
+                      time=runs[0][0], actor=ilabel, copy_path=p["path"], runs=len(runs),
+                      sha256=p.get("sha256", ""), filename=p["path"], **self.proc_fields(installer))
+
+    def _task_creator(self, t: dict, tree: set, roots: list):
+        """Who registered a task seen only as a new task file: the schtasks of the tree that named it, else the
+        sample."""
+        name = (t.get("name") or "").lower()
+        for pid, p in sorted(self.procs.items()):
+            cmd = (p.get("cmdline") or "").lower()
+            if pid in tree and (p.get("name") or "").lower() == "schtasks.exe" and "/create" in cmd \
+                    and name and name in cmd:
+                return pid
+        return roots[0] if roots else None
 
     # --- TCP --------------------------------------------------------------------------------
     def _tcp(self, f: Flow):
@@ -306,6 +518,8 @@ class Analyzer:
         else:
             f.protocol = "unknown"
             prof = raw.profile(f)
+            if prof["framing"] == "ascii-length-nul":
+                prof["repeated_blocks"] = xworm.repeated_blocks(xworm.frames(up) + xworm.frames(down))
             f.info.update(prof)
             self.emit("raw", f, f"TCP {f.label}: {f.bytes_up} B up / {f.bytes_down} B down, "
                                 f"entropy {prof['entropy_up']}/{prof['entropy_down']}"
@@ -315,6 +529,8 @@ class Analyzer:
                       f.hostname or dst_ip, **base, **prof, text=" | ".join(prof["fields"]))
             for blob in decode.find_b64_blobs(up, 10):
                 self._decoded(f, "raw stream", blob)
+            if prof["framing"] == "ascii-length-nul":
+                self._xworm(f, up, down)
         self.emit("conn", f, f"{f.protocol.upper()} {f.label} ({f.bytes_up} B up, {f.bytes_down} B down)",
                   f.hostname or f.info.get("sni") or f.info.get("host") or dst_ip, **base,
                   protocol=f.protocol, sni=f.info.get("sni", ""), http_host=f.info.get("host", ""))
@@ -361,6 +577,8 @@ class Analyzer:
                           req_ctype=req.h("content-type"), req_len=req.body_len,
                           resp_len=resp.body_len if resp else 0, resp_type=kind, filename=fname, ext=ext,
                           headers=list(req.headers), header_count=len(req.headers),
+                          custom_headers=[f"{k}: {v[:200]}" for k, v in req.headers.items() if k not in STD_HEADERS
+                                          and not k.startswith(("sec-", "proxy-"))][:20],
                           has_accept=bool(req.h("accept")), cookie=req.h("cookie"),
                           form_names=[p["name"] for p in req.multipart],
                           form_files=[p["filename"] for p in req.multipart if p["filename"]],
@@ -390,6 +608,7 @@ class Analyzer:
             fields["resp_text"] = decode.preview(body, 2000) if body and decode.is_text(body[:2000]) else ""
             fields["body_b64_random"] = _b64_random(req.body)
             fields["body_ec_key"] = _ec_pubkey(req.body)
+            fields["resp_ec_key"] = bool(body) and _ec_pubkey(body)
             fields["decoded"] = [decode.preview(d[2], 300) for d in decoded]
             fields["decoded_names"] = [d[0] for d in decoded]
             fields["decoded_text"] = " ".join(decode.preview(d[2], 4000) for d in decoded)
@@ -650,6 +869,13 @@ class Analyzer:
                 self.emit("fanout", None, f"{len(names)} names did not resolve in {span:.0f}s: {', '.join(names[:6])}",
                           "", time=evs[0].time, actor=actor, hosts=names, count=len(names), kind="nxdomain",
                           span=round(span, 1))
+
+
+# request headers every HTTP client sends: the others (X-Auth-Token, X-Campaign-ID...) say something of the client
+STD_HEADERS = {"host", "user-agent", "accept", "accept-encoding", "accept-language", "accept-charset", "connection",
+               "content-type", "content-length", "cookie", "referer", "cache-control", "pragma", "origin", "upgrade",
+               "te", "expect", "dnt", "if-modified-since", "if-none-match", "range", "keep-alive", "transfer-encoding",
+               "upgrade-insecure-requests", "priority", "content-encoding", "x-requested-with"}
 
 
 def _ec_pubkey(body: bytes) -> bool:

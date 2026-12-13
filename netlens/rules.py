@@ -52,6 +52,7 @@ class Hit:
     event: Event | None
     actor: str
     dest: str
+    related: list = field(default_factory=list)    # correlation rules: one event of each rule they require
 
 
 class RuleSet:
@@ -177,13 +178,23 @@ class RuleSet:
                     hits.append(Hit(r, ev, ev.actor, ev.dest))
         # correlation rules
         fired: dict[str, set[str]] = {}
+        first: dict[tuple[str, str], Hit] = {}
         for h in hits:
             fired.setdefault(h.actor, set()).add(h.rule.id)
+            first.setdefault((h.actor, h.rule.id), h)
         for r in self.rules:
             if r.requires and not r.events:
                 for actor, ids in fired.items():
                     if self._requires(r.requires, ids):
-                        hits.append(Hit(r, None, actor, ""))
+                        # the evidence: the first event of a rule of each group
+                        rel = []
+                        for item in r.requires:
+                            for rid in (item if isinstance(item, list) else [item]):
+                                h0 = first.get((actor, rid))
+                                if h0 is not None and h0.event is not None:
+                                    rel.append(h0.event)
+                                    break
+                        hits.append(Hit(r, None, actor, "", rel))
         return hits
 
     @staticmethod

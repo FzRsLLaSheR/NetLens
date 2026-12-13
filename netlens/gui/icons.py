@@ -43,6 +43,8 @@ PATHS = {
     # --- pages ---
     "overview": '<path d="M4.5 16.5a7.5 7.5 0 1 1 15 0"/><path stroke="{ac}" d="M12 16.5l3.5-5"/>'
                 '<path d="M4.5 19.5h15"/>',
+    "ai_notes": '<path d="M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9.5a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 5 4.5z"/>'
+                '<path stroke="{ac}" d="M12 7.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"/>',
     "findings": '<path d="M5.5 21V4.5"/><path stroke="{ac}" d="M5.5 4.5h12l-2.5 4 2.5 4h-12"/>',
     "attack": '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/>'
               '<path stroke="{ac}" d="M12 12h.01"/>',
@@ -87,6 +89,8 @@ PATHS = {
              '<path stroke="{ac}" d="M9.5 12.5h5M9.5 15.5h3"/>',
     "log": '<rect x="4" y="4" width="16" height="16" rx="2"/><path stroke="{ac}" d="M7.5 9l2.5 2.5L7.5 14"/>'
            '<path d="M12 15h4.5"/>',
+    "antivm": '<rect x="3.5" y="5" width="17" height="11" rx="1.5"/><path d="M9 19.5h6M12 16v3.5"/>'
+              '<circle cx="12" cy="10.5" r="2.6" stroke="{ac}"/><path stroke="{ac}" d="M14 12.5l2.5 2.5"/>',
     "memory": '<rect x="5.5" y="5.5" width="13" height="13" rx="1.5"/><rect x="9" y="9" width="6" height="6" stroke="{ac}"/>'
               '<path d="M9 3v2.5M15 3v2.5M9 18.5V21M15 18.5V21M3 9h2.5M3 15h2.5M18.5 9H21M18.5 15H21"/>',
 }

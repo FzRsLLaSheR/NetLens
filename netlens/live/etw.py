@@ -18,6 +18,12 @@ c_ulonglong = c_uint64
 
 KERNEL_PROCESS = uuid.UUID("22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716")
 DNS_CLIENT = uuid.UUID("1C95126E-7EEA-49A9-A3FE-A378B03DDB4D")   # logged in the process that asks the name
+# what the sample looks at (anti-VM / anti-sandbox checks): keys opened, files opened, WMI queries
+KERNEL_REGISTRY = uuid.UUID("70EB4F03-C1DE-4F73-A051-33D13D5413BD")
+KW_REG_CREATE, KW_REG_OPEN, KW_REG_QUERY_VALUE = 0x1000, 0x2000, 0x400
+KERNEL_FILE = uuid.UUID("EDD08927-9CC4-4E65-B970-C2560FB5C289")
+KW_FILE_CREATE = 0x80
+WMI_ACTIVITY = uuid.UUID("1418EF04-B0B4-4623-BF7E-D74AB47BBDAA")
 KW_PROCESS, KW_THREAD, KW_IMAGE = 0x10, 0x20, 0x40
 SESSION_NAME = "NetLens-KernelProcess"
 
@@ -143,7 +149,9 @@ class EtwSession:
         """system_flags: a private "system logger" session of the kernel (Windows 8+) instead of the
         Kernel-Process provider; the callback then receives the event opcode as id."""
         self.cb = callback
-        self.extra = {u.fields[0]: (u, kw, cb) for u, kw, cb in (extra or [])}   # Data1 -> (guid, keywords, cb)
+        # Data1 -> (guid, keywords, cb, prefilter): prefilter(event id, header pid) decides, before any decoding,
+        # whether the event is worth it (system-wide providers are chatty)
+        self.extra = {x[0].fields[0]: (x[0], x[1], x[2], x[3] if len(x) > 3 else None) for x in (extra or [])}
         self.name = name
         self.system_flags = system_flags
         self.keywords = keywords
@@ -178,6 +186,8 @@ class EtwSession:
         self._layouts[key] = layout
         if layout and isinstance(eid, int):
             self.log(f"ETW event {eid} v{ver}: " + ", ".join(n for n, *_ in layout[:12]))
+        elif layout:                                 # extra providers: (Data1, id)
+            self.log(f"ETW event {eid[0]:08X}/{eid[1]} v{ver}: " + ", ".join(n for n, *_ in layout[:12]))
         return layout
 
     def start(self) -> None:
@@ -202,13 +212,14 @@ class EtwSession:
             raise OSError(st, f"StartTrace failed ({st})")
         self._buf = buf
         if not self.system_flags:
-            guid = GUID.of(KERNEL_PROCESS)
-            st = adv.EnableTraceEx2(self.session, byref(guid), EVENT_CONTROL_CODE_ENABLE_PROVIDER, 5,
-                                    self.keywords, 0, 0, None)
-            if st != 0:
-                self.stop()
-                raise OSError(st, f"EnableTraceEx2 failed ({st})")
-            for u, kw, _cb in self.extra.values():
+            if self.keywords:                        # 0: a session with only the extra providers
+                guid = GUID.of(KERNEL_PROCESS)
+                st = adv.EnableTraceEx2(self.session, byref(guid), EVENT_CONTROL_CODE_ENABLE_PROVIDER, 5,
+                                        self.keywords, 0, 0, None)
+                if st != 0:
+                    self.stop()
+                    raise OSError(st, f"EnableTraceEx2 failed ({st})")
+            for u, kw, _cb, _f in self.extra.values():
                 g = GUID.of(u)
                 st = adv.EnableTraceEx2(self.session, byref(g), EVENT_CONTROL_CODE_ENABLE_PROVIDER, 5, kw, 0, 0, None)
                 if st != 0:
@@ -218,10 +229,12 @@ class EtwSession:
             try:
                 r = rec_ptr.contents
                 h = r.EventHeader
-                data = ctypes.string_at(r.UserData, r.UserDataLength) if r.UserData and r.UserDataLength else b""
-                ptr = 4 if h.Flags & EVENT_HEADER_FLAG_32_BIT_HEADER else 8
                 eid, ver = h.EventDescriptor.Id, h.EventDescriptor.Version
                 ex = self.extra.get(h.ProviderId.Data1)
+                if ex is not None and ex[3] is not None and not ex[3](eid, h.ProcessId):
+                    return
+                data = ctypes.string_at(r.UserData, r.UserDataLength) if r.UserData and r.UserDataLength else b""
+                ptr = 4 if h.Flags & EVENT_HEADER_FLAG_32_BIT_HEADER else 8
                 if ex is not None:
                     layout = self._layout(rec_ptr, (h.ProviderId.Data1, eid), ver)
                     ex[2](eid, h.ProcessId, decode_props(layout, data, ptr) if layout else {})

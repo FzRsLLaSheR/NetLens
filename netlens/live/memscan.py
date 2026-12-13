@@ -162,6 +162,11 @@ class MemScanner:
                         f["detail"] += f" - {cfg['summary']}"
                 except Exception:
                     pass
+                try:                                 # strings of anti-VM / anti-analysis checks
+                    from ..antivm import strings_in
+                    f["antivm_strings"] = strings_in(data)
+                except Exception:
+                    pass
                 found, _ = _is_pe(data[:0x1000])
                 if found and self.analyze:
                     try:

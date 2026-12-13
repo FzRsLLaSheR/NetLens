@@ -68,6 +68,7 @@ class LiveSession:
         self.ca = None
         self.net_ready = threading.Event()
         self.preexisting: list[tuple[int, str, str]] = []
+        self.vm_exposure: list[dict] = []          # what a sample can see of the VM (checked at the start)
         self.rules = RuleSet(None if not rule_files else [RuleSet.default_path()] + rule_files)
         self.log_lines: list[tuple[float, str]] = []
         self.log_cb = log_cb
@@ -163,6 +164,7 @@ class LiveSession:
                                                                       for pid, n, path in self.preexisting))
             for pid, _n, _path in self.preexisting:      # a look at their memory too
                 self._schedule(pid, "preexisting")
+        threading.Thread(target=self._vm_exposure, daemon=True, name="vmcheck").start()
         self.net_ready = threading.Event()
 
         def check():
@@ -249,6 +251,21 @@ class LiveSession:
             except (OSError, TypeError, ValueError):
                 pass
 
+    def _vm_exposure(self) -> None:
+        """The common anti-VM checks, run once on this VM: reported, never hidden."""
+        try:
+            from . import vmcheck
+            names = [p.name for p in list(self.procs.procs.values())] if self.procs else []
+            self.vm_exposure = vmcheck.check(names)
+        except Exception as e:
+            self.log(f"VM exposure check failed: {type(e).__name__}: {e}")
+            return
+        if self.vm_exposure:
+            self.log("VM exposure (what anti-VM checks can find here, NetLens hides nothing): "
+                     + "; ".join(f"{x['check']} {x['value']} ({x['product']})" for x in self.vm_exposure[:20]))
+        else:
+            self.log("VM exposure: none of the common anti-VM artifacts found on this machine")
+
     # --- samples ----------------------------------------------------------------------------------------
     def run_sample(self, path: str, args: str = "") -> int:
         """Starts the sample with the program that fits its type; returns the pid of the started process."""
@@ -279,7 +296,8 @@ class LiveSession:
             cmd = f'"{path}" {args}'
         p = subprocess.Popen(cmd, cwd=os.path.dirname(path), close_fds=True)
         self.procs.add_root(p.pid)
-        self.samples.append({"path": path, "pid": p.pid, "cmdline": cmd, "time": time.time()})
+        self.samples.append({"path": path, "pid": p.pid, "cmdline": cmd, "time": time.time(),
+                             "antivm_strings": _antivm_strings(path)})
         self.log(f"Started {ntpath.basename(path)} (pid {p.pid}): {cmd}")
         return p.pid
 
@@ -502,7 +520,10 @@ class LiveSession:
             an = Analyzer(self.capture, live={"processes": procs, "tree": tree, "roots": roots, "dns_queries": dnsq,
                                                     "history": history,
                                                     "tasks": list(self.procs.tasks) if self.procs else [],
-                                                    "preexisting": list(self.preexisting)})
+                                                    "preexisting": list(self.preexisting),
+                                                    "probes": [dict(x) for x in getattr(self.procs, "probes", [])],
+                                                    "vm_exposure": list(self.vm_exposure),
+                                                    "samples": self.samples})
             events = an.run()
             hits = self.rules.evaluate(events)
             rep = build(an, self.rules, hits, os.path.basename(self.dir), live={
@@ -513,7 +534,9 @@ class LiveSession:
                 "process_mode": self.procs.mode if self.procs else "",
                 "own_pids": sorted(self.procs.own_pids) if self.procs else [],
                 "tasks": list(self.procs.tasks) if self.procs else [],
-                "preexisting": list(self.preexisting)})
+                "preexisting": list(self.preexisting),
+                "probes": [dict(x) for x in getattr(self.procs, "probes", [])],
+                "vm_exposure": list(self.vm_exposure)})
             self.last_report = rep
             self.last_analyzer = an
             return rep
@@ -581,3 +604,13 @@ class _NatProxy:
 
     def original(self, proto, port):
         return self.nat.original(proto, port) if self.nat else None
+
+
+def _antivm_strings(path: str) -> list:
+    """Anti-VM / anti-analysis strings in the sample file itself (read, never run)."""
+    try:
+        from .. import antivm
+        with open(path, "rb") as fh:
+            return antivm.strings_in(fh.read(32 << 20))
+    except Exception:
+        return []

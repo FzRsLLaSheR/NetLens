@@ -415,18 +415,20 @@ def timeline(rep: dict) -> QWidget:
 def iocs(rep: dict) -> QWidget:
     i = rep["iocs"]
     lines = []
-    names = {"domains": "Domains", "ips": "IP addresses", "urls": "URLs", "sha256": "SHA-256 of transferred files",
+    names = {"domains": "Domains", "ips": "IP addresses", "urls": "URLs", "sha256": "SHA-256 (sample, dropped programs, transferred files, memory dumps)",
              "ja3": "JA3", "ja4": "JA4", "accounts": "Accounts (FTP / SMTP)", "user_agents": "User agents",
-             "persistence": "Persistence (scheduled tasks)", "implant_config": "Implant configuration (from memory)",
+             "persistence": "Persistence (scheduled tasks)", "implant_config": "Implant configuration (from memory)", "pdb": "PDB paths (from memory)",
+             "http_headers": "Custom HTTP headers sent to the C2",
              "services": "Legitimate services abused (context, not IOCs)"}
     for k, label in names.items():
         if i.get(k):
             lines.append(f"# {label}")
             lines += i[k]
             lines.append("")
+    listed = " ".join(i.get("sha256") or [])
     for p in rep.get("processes") or []:
         for f in p["findings"]:
-            if f.get("sha256"):
+            if f.get("sha256") and f["sha256"] not in listed:
                 lines.append(f"# memory dump {p['label']} {f['kind']}")
                 lines.append(f"{f['sha256']}  {os.path.basename(f['dump'])}")
     ed = QPlainTextEdit("\n".join(lines) or "No IOCs")
@@ -475,6 +477,27 @@ def files(rep: dict) -> QWidget:
                  row, _split(t, t2, (300, 300)))
 
 
+def antivm_page(rep: dict) -> QWidget:
+    av = rep.get("antivm") or {}
+    found = {True: Cell("present on this VM", color=SEVERITY["critical"], bold=True), False: "not found", None: ""}
+    rows = [[Cell(c["time"][11:], key=c["time"]), c["process"], c["kind"], Cell(c["target"], mono=True),
+             c["product"], c["check"],
+             ("exists on any PC" if c.get("found") else "") if c["product"] == "generic" else found.get(c.get("found"), ""),
+             c["count"]] for c in av.get("checks") or []]
+    rows += [["", x["where"], "string", Cell(x["text"], mono=True), x["product"], "string in the code", "", 1]
+             for x in av.get("strings") or []]
+    t = make_table(["Time", "Who", "Kind", "What it looked at", "Product", "Check", "On this VM", "Times"], rows,
+                   stretch=3)
+    exp = av.get("exposure") or []
+    ex = make_table(["Check", "What this VM shows", "Product"],
+                    [[x["check"], Cell(x["value"], mono=True), x["product"]] for x in exp], stretch=1)
+    sub = ("Registry keys, files, devices and WMI classes the sample looked at to recognise a virtual machine or a "
+           "sandbox, and the strings of such checks in its file and memory. Below: what the usual checks find on "
+           "this VM (NetLens reports it, it does not hide it). Not visible: CPUID / RDTSC timing, process and window "
+           "lists, MAC address read by the program, SMBIOS tables, mouse and screen checks.")
+    return _page(title("Anti-VM", sub), _split(t, ex, (380, 200)))
+
+
 PAGES = [
     ("overview", "Overview", overview, "overview"),
     ("processes", "Processes", processes, "process"),
@@ -483,6 +506,9 @@ PAGES = [
     ("http", "HTTP", http_page, "http"),
     ("detections", "Detections", detections, "findings"),
     ("timeline", "Timeline", timeline, "timeline"),
+    ("antivm", "Anti-VM", antivm_page, "antivm"),
     ("iocs", "IOCs", iocs, "ioc"),
     ("files", "Files", files, "files"),
+    ("ai_notes", "AI Notes", lambda rep: __import__("netlens.gui.ai_page", fromlist=["ai_notes"]).ai_notes(rep),
+     "ai_notes"),
 ]

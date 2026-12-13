@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import ntpath
+import re
 import os
 import threading
 import time
 from dataclasses import dataclass, field
 
 from . import win
+from ..paths import is_system_component
 
 # processes that create threads in others as part of normal Windows life
 SYSTEM_CREATORS = {"system", "csrss.exe", "smss.exe", "wininit.exe", "services.exe", "lsass.exe", "svchost.exe",
@@ -56,6 +58,7 @@ def exit_text(code: int | None) -> str:
 
 
 @dataclass
+
 class ProcInfo:
     pid: int
     ppid: int = 0
@@ -73,6 +76,7 @@ class ProcInfo:
     scanned: float = 0.0
     announced: bool = False
     copy_of_sample: bool = False
+    sha256: str = ""                               # program file of the sample and of its copies / dropped programs
     link: str = ""                                 # why it belongs to the sample's tree, when not by parentage
     exit_code: int | None = None
 
@@ -80,7 +84,7 @@ class ProcInfo:
         return {"pid": self.pid, "ppid": self.ppid, "name": self.name, "path": self.path, "cmdline": self.cmdline,
                 "start": self.start, "end": self.end, "in_tree": self.in_tree,
                 "injected_by": sorted(self.injected_by), "remote_threads": self.remote_threads,
-                "findings": self.findings, "copy_of_sample": self.copy_of_sample, "link": self.link,
+                "findings": self.findings, "copy_of_sample": self.copy_of_sample, "sha256": self.sha256, "link": self.link,
                 "exit_code": self.exit_code}
 
 
@@ -110,6 +114,8 @@ class ProcessTable:
         self._task_names: set[str] = set()
         self.session_start = 0.0
         self.etw = None
+        self.etw_probes = None
+        self.probes: list[dict] = []
         self.mode = ""
         self._poll_thread: threading.Thread | None = None
         self._running = False
@@ -133,6 +139,7 @@ class ProcessTable:
             except Exception as e:
                 self.log(f"Command lines of short-lived processes unavailable ({e})")
                 self.etw_kernel = None
+            self._start_probes()
         except Exception as e:
             self.log(f"ETW not available ({e}): falling back to polling (short-lived processes may be missed)")
             self.etw = None
@@ -148,6 +155,113 @@ class ProcessTable:
             self.etw.stop()
         if getattr(self, "etw_kernel", None):
             self.etw_kernel.stop()
+        if getattr(self, "etw_probes", None):
+            self.etw_probes.stop()
+            c = getattr(self, "probe_counts", {})
+            self.log(f"Seen from the sample's processes: {c.get('registry', 0)} registry, {c.get('file', 0)} file "
+                     f"and {c.get('wmi', 0)} WMI operations; {len(self.probes)} matched an anti-VM / discovery check")
+
+    # --- what the sample looks at: anti-VM / anti-sandbox checks -------------------------------------------
+    def _start_probes(self) -> None:
+        """Third session: registry keys and files the processes of the sample open, and their WMI queries.
+        Only events of the sample's processes are decoded; the matches with VM / sandbox artifacts are kept."""
+        from .etw import (KERNEL_FILE, KERNEL_REGISTRY, KW_FILE_CREATE, KW_REG_CREATE, KW_REG_OPEN,
+                          KW_REG_QUERY_VALUE, WMI_ACTIVITY, EtwSession)
+        self.probes: list[dict] = []
+        self._probe_keys: dict[tuple, dict] = {}
+        self._reg_objects: dict[int, str] = {}
+        self.probe_counts = {"registry": 0, "file": 0, "wmi": 0}
+
+        def mine(eid, pid, ids=(1, 2, 7)):
+            if eid not in ids:
+                return False
+            p = self.procs.get(pid)
+            return p is not None and p.in_tree
+        try:
+            self.etw_probes = EtwSession(None, 0, log=self.log, name="NetLens-Probes", extra=[
+                (KERNEL_REGISTRY, KW_REG_CREATE | KW_REG_OPEN | KW_REG_QUERY_VALUE, self._on_registry, mine),
+                (KERNEL_FILE, KW_FILE_CREATE, self._on_file, lambda eid, pid: mine(eid, pid, (12,))),
+                (WMI_ACTIVITY, 0xFFFFFFFFFFFFFFFF, self._on_wmi, lambda eid, pid: eid == 11)])
+            self.etw_probes.start()
+        except Exception as e:
+            self.log(f"Registry / file / WMI checks of the sample not visible ({e})")
+            self.etw_probes = None
+
+    def _on_registry(self, eid, pid, props):
+        from .. import antivm
+        self.probe_counts["registry"] += 1
+        if eid in (1, 2):
+            base, rel = str(props.get("BaseName") or ""), str(props.get("RelativeName") or "")
+            if rel.startswith("\\"):
+                path = rel
+            else:
+                base = base or self._reg_objects.get(props.get("BaseObject") or 0, "")
+                path = (base.rstrip("\\") + "\\" + rel) if base and rel else (base or rel)
+            status = props.get("Status")
+            if status == 0 and props.get("KeyObject"):
+                if len(self._reg_objects) > 50000:
+                    self._reg_objects.clear()
+                self._reg_objects[props["KeyObject"]] = path
+            hit = antivm.registry(path)
+            if hit:
+                self._probe(pid, "registry", antivm.reg_path(path), hit, status)
+        elif eid == 7:
+            key = str(props.get("KeyName") or "") or self._reg_objects.get(props.get("KeyObject") or 0, "")
+            value = str(props.get("ValueName") or "")
+            hit = antivm.registry(key)
+            if hit and hit[0] == "generic":
+                self._probe(pid, "registry value", antivm.reg_path(key) + "\\" + value, hit, props.get("Status"))
+
+    def _on_file(self, eid, pid, props):
+        from .. import antivm
+        self.probe_counts["file"] += 1
+        name = str(props.get("FileName") or "")
+        hit = antivm.file(name)
+        if hit:
+            self._probe(pid, "file", win.device_to_dos(name) if name.lower().startswith("\\device\\harddisk")
+                        else name, hit, None)
+
+    def _on_wmi(self, eid, hpid, props):
+        from .. import antivm
+        pid = props.get("ClientProcessId")
+        p = self.procs.get(pid) if isinstance(pid, int) else None
+        if p is None or not p.in_tree:
+            return
+        self.probe_counts["wmi"] += 1
+        op = str(props.get("Operation") or "")
+        m = re.search(r"::(ExecQuery|ExecNotificationQuery|GetObject|CreateInstanceEnum)\s*-\s*([^:]*?)\s*:\s*(.+)$", op)
+        if not m:
+            return
+        query = m.group(3).strip()
+        hit = antivm.wmi(query)
+        self._probe(pid, "wmi", f"{m.group(2).strip()}: {query}"[:400], hit or ("other", ""), None)
+
+    def _probe(self, pid, kind, target, hit, status) -> None:
+        product, what = hit
+        key = (kind, target.lower())
+        with self.lock:
+            prev = self._probe_keys.get(key)
+            if prev is not None:
+                prev["count"] += 1
+                if pid not in prev["pids"]:
+                    prev["pids"].append(pid)
+                return
+            if len(self.probes) >= 2000:
+                return
+            p = self.procs.get(pid)
+            pr = {"time": time.time(), "pid": pid, "process": p.name if p else "?", "kind": kind, "target": target,
+                  "product": product, "what": what, "count": 1, "pids": [pid],
+                  "found": None if status is None else status == 0}
+            self.probes.append(pr)
+            self._probe_keys[key] = pr
+        if kind == "wmi" and product == "other":
+            return
+        state = "" if pr["found"] is None or product == "generic" else ("  [present]" if pr["found"] else "  [not found]")
+        label = f"{pr['process']} ({pid})"
+        if kind == "wmi":
+            self.log(f"WMI {label}: {target}  ({product}: {what}){state}")
+        else:
+            self.log(f"ANTI-VM CHECK {label}: {kind} {target}  ({product}: {what}){state}")
 
     def _on_dns(self, eid, hpid, props):
         """Microsoft-Windows-DNS-Client: 3006 = query asked by a program (logged in that program)."""
@@ -186,8 +300,7 @@ class ProcessTable:
             for p in self.procs.values():
                 if p.seen_start or p.pid in self.own_pids or not p.path:
                     continue
-                if _re.search(r"\\(Users|ProgramData|Temp)\\", p.path, _re.I) and \
-                        not _re.search(r"\\AppData\\Local\\(Microsoft|Programs)\\", p.path, _re.I):
+                if _re.search(r"\\(Users|ProgramData|Temp)\\", p.path, _re.I) and not is_system_component(p.path):
                     out.append(p)
         return sorted(out, key=lambda p: p.pid)
 
@@ -211,6 +324,7 @@ class ProcessTable:
             h = _sha256(p.path)
             if h:
                 self.root_hashes.add(h)
+                p.sha256 = h
             # children started before add_root was called (a fast loader) belong to the tree too
             for c in self.procs.values():
                 if c.ppid == pid and c.seen_start:
@@ -251,6 +365,10 @@ class ProcessTable:
                 pass                                 # crash reporting started for one of the sample processes
             elif parent is not None and parent.in_tree:
                 p.in_tree = True
+                if parent.sha256 and (parent.path or "").lower() == (p.path or "").lower():
+                    p.sha256, p.copy_of_sample = parent.sha256, parent.copy_of_sample
+                else:
+                    self._hash_dropped(p)
             elif self.roots:
                 self._link(p)
             self.procs[pid] = p
@@ -406,6 +524,7 @@ class ProcessTable:
             cmd = os.path.expandvars((t.get("command") or "").strip('"')).lower()
             if cmd and path and (path == cmd or path.endswith("\\" + ntpath.basename(cmd))):
                 p.in_tree, p.link = True, f"started by the scheduled task {t['name']} created by the sample"
+                self._hash_dropped(p)
                 return
         if not path or path.startswith(os.environ.get("SystemRoot", r"C:\Windows").lower()):
             return
@@ -414,7 +533,7 @@ class ProcessTable:
             return
         h = _sha256(p.path)
         if h and h in self.root_hashes:
-            p.in_tree, p.copy_of_sample, p.link = True, True, "copy of the sample"
+            p.in_tree, p.copy_of_sample, p.link, p.sha256 = True, True, "copy of the sample", h
             return
         for q in self.procs.values():
             if q.in_tree and q.cmdline and path in q.cmdline.lower():
@@ -425,6 +544,18 @@ class ProcessTable:
                 p.in_tree, p.link = True, "program file created during the session"
         except OSError:
             pass
+
+    def _hash_dropped(self, p: ProcInfo) -> None:
+        """A program of the tree outside Windows and Program Files: its hash is an IOC, and it may be the sample
+        itself copied elsewhere (installers of RATs copy themselves to AppData under another name)."""
+        if p.sha256 or not p.path or _installed_path(p.path):
+            return
+        h = _sha256(p.path)
+        if h:
+            p.sha256 = h
+            if h in self.root_hashes and not p.copy_of_sample:
+                p.copy_of_sample = True
+                p.link = (p.link + "; " if p.link else "") + "copy of the sample"
 
     def _sample_active(self, grace: float = 120.0) -> bool:
         """A process of the sample is alive, or ended less than `grace` seconds ago."""
@@ -460,8 +591,11 @@ class ProcessTable:
 
     def _add_task(self, t: dict) -> None:
         with self.lock:
-            if any(x["name"] == t["name"] and x["command"] == t["command"] for x in self.tasks):
-                return
+            for x in self.tasks:
+                if x["name"] == t["name"] and x["command"] == t["command"]:
+                    if x.get("by_pid") is None and t.get("by_pid") is not None:
+                        x["by_pid"] = t["by_pid"]        # the task file was seen first: now we know who made it
+                    return
             self.tasks.append(t)
         self.log(f"Scheduled task '{t['name']}' runs: {t['command']} {t['arguments']}".rstrip()
                  + f"  (triggers: {', '.join(t['triggers']) or '?'})" + (f"  [{t['how']}]" if t.get("how") else ""))

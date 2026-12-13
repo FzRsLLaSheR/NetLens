@@ -12,6 +12,7 @@ recorded as it would look on a real network (pcap + live analysis).
 from __future__ import annotations
 
 import ipaddress
+import socket
 import struct
 import threading
 import time
@@ -21,6 +22,10 @@ from . import windivert as wd
 
 TCP, UDP = 6, 17
 SYN, ACK, RST = 0x02, 0x10, 0x04
+# (local TCP port, remote IPv4) pairs never diverted nor recorded: the AI bridge and the AI machine using it.
+# Everything else, the sample included, still goes to the fake network.
+PASSTHROUGH: set[tuple[int, str]] = set()
+
 NOT_DIVERTED_UDP = {67, 68, 123, 137, 138, 1900, 5353, 5355, 3702}   # DHCP, NTP, NetBIOS, SSDP, mDNS, LLMNR, WSD
 
 
@@ -143,6 +148,11 @@ class Diverter:
         if dst[0] >= 224 or dst == b"\xff\xff\xff\xff" or dst[3] == 255:
             self.counts["passed"] += 1
             return p                                  # multicast / broadcast
+        if proto == TCP and PASSTHROUGH and (sport, socket.inet_ntoa(dst)) in PASSTHROUGH \
+                and not (p[ihl + 13] & SYN and not p[ihl + 13] & ACK):
+            # the bridge only answers: a new connection FROM its port (a sample borrowing it) is diverted as usual
+            self.counts["bridge"] = self.counts.get("bridge", 0) + 1
+            return p                                  # AI bridge <-> AI machine: real network, not recorded
         listeners = (self.tcp_port,) if proto == TCP else (self.udp_port, self.dns_port)
 
         # 1) answer of a fake server going back to the application

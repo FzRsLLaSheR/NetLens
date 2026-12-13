@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netlens"
-version = "0.1.0"
+version = "0.2.0"
 description = "Network behaviour analysis for malware triage: pcap analysis, fake network with process attribution, memory inspection, rules, score and IOCs"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -30,4 +30,4 @@ netlens-gui = "netlens.gui:main"
 include = ["netlens*"]
 
 [tool.setuptools.package-data]
-netlens = ["rules/*.yaml", "gui/fonts/*", "bin/*"]
+netlens = ["rules/*.yaml", "gui/fonts/*", "bin/*", "mcp_server/*"]

@@ -57,6 +57,15 @@ lists:
     - adobe.com
     - yandex.ru
     - yandex.com
+    # security software often found in analysis VMs (update / notification traffic)
+    - adlice.com
+    - sophos.com
+    - malwarebytes.com
+    - eset.com
+    - kaspersky.com
+    - avast.com
+    - avg.com
+    - bitdefender.com
 
   ip_check:
     - ip-api.com
@@ -381,6 +390,8 @@ lists:
     - finger.exe
     - ftp.exe
 
+  vm_products: [VirtualBox, VMware, Hyper-V, QEMU/KVM, Parallels, Xen]
+
   system_tools:
     - cmd.exe
     - powershell.exe
@@ -666,18 +677,38 @@ rules:
     severity: critical
     role: c2
     attack: [T1095, T1573]
-    behavior: Uses the length-prefixed framing of .NET RATs
-    family: njRAT / XWorm-style RAT
+    behavior: Uses the ASCII-length framing shared by .NET RATs (njRAT, XWorm and their forks)
 
   - id: rat_ascii_length_encrypted
     name: ASCII length framing around encrypted payloads
     event: raw
-    match: { framing: ascii-length-nul, entropy_up|gte: 7.0, delimiters|count_gte: 0, not: { delimiters|re: '.' } }
+    match: { framing: ascii-length-nul, entropy_up|gte: 6.5, delimiters|count_gte: 0, not: { delimiters|re: '.' } }
     score: 20
     severity: high
     role: c2
     attack: [T1573.001]
     family: XWorm
+
+  - id: rat_ecb_repeated_blocks
+    name: Same encrypted blocks repeated across messages (ECB mode)
+    event: raw
+    match: { framing: ascii-length-nul, repeated_blocks|gte: 2, entropy_up|gte: 6.5, not: { delimiters|re: '.' } }
+    score: 10
+    severity: medium
+    role: c2
+    attack: [T1573.001]
+    behavior: Encrypts its messages block by block with a fixed key (the same command header gives the same bytes every time)
+
+  - id: xworm_c2_decrypted
+    name: XWorm C2 traffic decrypted
+    event: decoded
+    match: { c2_family: XWorm, c2_command|re: '^(INFO|PING!|pong|Plugin|sendPlugin|savePlugin|RD-|Xchat|DDoS|ngrok|Urlopen|Urlhide|PCShutdown|PCRestart|PCLogoff|RunShell|StartDDos|StopDDos|StartReport|StopReport|Xchat|Hosts|Shosts|DW|FM|LN|Uninstall|update|Rec|Boom|ReportWindow|Ransom|Rans)' }
+    score: 40
+    severity: critical
+    role: c2
+    attack: [T1071, T1573.001]
+    family: XWorm
+    behavior: Talks to an XWorm server (registration with user, OS and version, heartbeats with the active window title)
 
   - id: rat_delimiter_njrat
     name: njRAT field delimiters
@@ -897,6 +928,20 @@ rules:
     role: c2
     attack: [T1573.002]
     behavior: Opens an encrypted channel with its server by sending an ECDH public key (custom C2 crypto)
+
+  - id: vrm_stealer_c2
+    name: VRM stealer C2 request
+    event: http
+    match:
+      any:
+        - custom_headers|re: '^x-auth-token: VRM-'
+        - { method: POST, path: /sync, req_body|re: '^EK:04[0-9a-fA-F]{128}' }
+    score: 40
+    severity: critical
+    role: c2
+    attack: [T1071.001, T1573.002]
+    family: FunStealer (VRM)
+    behavior: Talks to a VRM stealer server (auth token "VRM-...", campaign header, ECDH key sent to /sync)
 
   - id: rotating_user_agent
     name: Many different User-Agents towards the same server
@@ -1300,11 +1345,14 @@ rules:
     match:
       in_tree: true
       is_root: false
+      copy_of_sample: false
+      same_image_as_parent: false
       process_path|re: '\\(AppData|Temp|Users\\Public|ProgramData)\\'
+      not: { link|contains: scheduled task }
     score: 20
     severity: high
     role: delivery
-    attack: [T1204.002, T1036.005]
+    attack: [T1204.002]
     behavior: Drops an executable in a user folder and runs it
 
   - id: spawns_injection_host
@@ -1327,16 +1375,40 @@ rules:
     attack: [T1059]
     behavior: Runs command-line system tools
 
-  - id: persistence_cmdline
-    name: Persistence through scheduled task / Run key / service
+  - id: persistence_schtask_cmdline
+    name: Persistence through a scheduled task (command line)
     event: process
     match:
       in_tree: true
-      cmdline|re: '(schtasks(\.exe)?"?\s+/create|\\CurrentVersion\\Run|Register-ScheduledTask|New-ScheduledTask|\bsc(\.exe)?"?\s+create|Startup\\)'
+      cmdline|re: '(schtasks(\.exe)?"?\s+/create|Register-ScheduledTask|New-ScheduledTask)'
     score: 30
     severity: high
     role: evasion
-    attack: [T1053.005, T1547.001, T1543.003]
+    attack: [T1053.005]
+    behavior: Installs itself to survive a reboot
+
+  - id: persistence_runkey_cmdline
+    name: Persistence through a Run key or the Startup folder (command line)
+    event: process
+    match:
+      in_tree: true
+      cmdline|re: '(\\CurrentVersion\\Run(Once)?\b|\\Start Menu\\Programs\\Startup\\|\\Startup\\)'
+    score: 30
+    severity: high
+    role: evasion
+    attack: [T1547.001]
+    behavior: Installs itself to survive a reboot
+
+  - id: persistence_service_cmdline
+    name: Persistence through a new service (command line)
+    event: process
+    match:
+      in_tree: true
+      cmdline|re: '(\bsc(\.exe)?"?\s+create\b|New-Service\b)'
+    score: 30
+    severity: high
+    role: evasion
+    attack: [T1543.003]
     behavior: Installs itself to survive a reboot
 
   - id: scheduled_task_registered
@@ -1350,38 +1422,86 @@ rules:
     behavior: Installs itself to survive a reboot
 
   - id: sample_relaunched_by_windows
-    name: Copy of the sample started again by Windows (persistence)
+    name: Copy of the sample started again by a scheduled task (persistence)
     event: process
     match:
       copy_of_sample: true
-      parent: [svchost.exe, taskeng.exe, taskhostw.exe, explorer.exe, userinit.exe, wmiprvse.exe, runonce.exe]
+      link|contains: scheduled task
     score: 35
     severity: critical
     role: evasion
-    attack: [T1053.005, T1547.001]
-    behavior: A copy of itself is started again by Windows (scheduled task or Run key) - it survives reboots
+    attack: [T1053.005]
+    behavior: A copy of itself is started again by Windows through its scheduled task - it comes back after a reboot
+
+  - id: sample_relaunched_at_logon
+    name: Copy of the sample started again by Windows at logon / through WMI (persistence)
+    event: process
+    match:
+      copy_of_sample: true
+      parent: [explorer.exe, userinit.exe, runonce.exe, wmiprvse.exe]
+      not: { link|contains: scheduled task }
+    score: 35
+    severity: critical
+    role: evasion
+    attack: [T1547.001, T1546.003]
+    behavior: A copy of itself is started again by Windows (Run key, Startup folder or WMI subscription) - it survives reboots
 
   - id: sample_copied
-    name: Runs a copy of itself from another folder
-    event: process
-    match: { copy_of_sample: true }
+    name: Copies itself to another folder (installs itself)
+    event: copy
+    match: { runs|gte: 1 }
     score: 15
     severity: high
     role: evasion
-    attack: [T1036, T1074.001]
     behavior: Copies itself to another folder and runs from there
 
-  - id: defense_evasion_cmdline
-    name: Turns off defences or deletes backups
+  - id: task_every_minute
+    name: Scheduled task that starts a program from a user folder every minute
+    event: task
+    match:
+      triggers|re: '^every PT1M$'
+      task_command|re: '(?i)(\\Users\\|\\ProgramData\\|\\Temp\\|%(LOCAL)?APPDATA%|%TEMP%|\\AppData\\)'
+    score: 15
+    severity: high
+    role: evasion
+    attack: [T1053.005]
+    behavior: Restarts itself every minute through a scheduled task (comes back at once if killed)
+
+  - id: defender_exclusion_cmdline
+    name: Adds Defender exclusions
     event: process
     match:
       in_tree: true
-      cmdline|re: '(Add-MpPreference|Set-MpPreference|ExclusionPath|DisableRealtimeMonitoring|vssadmin(\.exe)?"?\s+delete|wbadmin(\.exe)?"?\s+delete|shadowcopy\s+delete|bcdedit.*(recoveryenabled|bootstatuspolicy)|netsh\s+advfirewall\s+set.*off)'
+      cmdline|re: '((Add|Set)-MpPreference.*-Exclusion(Path|Process|Extension|IpAddress)|reg(\.exe)?"?\s+add.*\\Windows Defender\\Exclusions)'
+    score: 30
+    severity: critical
+    role: evasion
+    attack: [T1562.001]
+    behavior: Adds Microsoft Defender exclusions for its own files and processes
+
+  - id: defender_disable_cmdline
+    name: Turns off Defender or the firewall
+    event: process
+    match:
+      in_tree: true
+      cmdline|re: '(Set-MpPreference.*-Disable(RealtimeMonitoring|BehaviorMonitoring|IOAVProtection|ScriptScanning|BlockAtFirstSeen)\s+(\$true|1)|DisableAntiSpyware|netsh\s+advfirewall\s+set.*\boff\b|sc(\.exe)?"?\s+(stop|config)\s+WinDefend)'
     score: 35
     severity: critical
     role: evasion
-    attack: [T1562.001, T1490]
-    behavior: Disables Defender / firewall or deletes shadow copies
+    attack: [T1562.001, T1562.004]
+    behavior: Turns off Microsoft Defender protections or the firewall
+
+  - id: inhibit_recovery_cmdline
+    name: Deletes shadow copies or backups, or disables recovery
+    event: process
+    match:
+      in_tree: true
+      cmdline|re: '(vssadmin(\.exe)?"?\s+delete|wbadmin(\.exe)?"?\s+delete|shadowcopy\s+delete|bcdedit.*(recoveryenabled|bootstatuspolicy)|Win32_ShadowCopy.*Delete)'
+    score: 45
+    severity: critical
+    role: evasion
+    attack: [T1490]
+    behavior: Deletes shadow copies / backups or disables recovery (typical ransomware preparation)
 
   - id: encoded_powershell
     name: Encoded or download-and-run PowerShell
@@ -1428,8 +1548,139 @@ rules:
     score: 35
     severity: critical
     role: exfil
-    attack: [T1555.003, T1185]
-    behavior: Drives an invisible browser to read its cookies and saved passwords (bypasses app-bound encryption)
+    attack: [T1185, T1555.003]
+    behavior: "Starts a browser without a window - the usual way to read its cookies and passwords past app-bound encryption (an attempt: check that the browser ran)"
+
+  - id: xworm_config
+    name: XWorm configuration in memory
+    event: memory
+    match: { config_family: XWorm }
+    score: 60
+    severity: critical
+    role: c2
+    attack: [T1071, T1573.001]
+    family: XWorm
+    behavior: Runs XWorm (its configuration - C2, traffic key, mutex, install path - was decrypted from memory)
+
+  # --- anti-VM / anti-sandbox checks (registry, files and WMI seen through ETW, strings in memory) -----------
+  - id: vm_artifact_registry
+    name: Looks for registry keys of a virtual machine
+    event: probe
+    match: { kind: [registry, registry value], generic: false, product|in: $vm_products }
+    score: 20
+    severity: high
+    role: evasion
+    attack: [T1497.001]
+    behavior: Checks whether it runs in a virtual machine (registry keys of VirtualBox, VMware, Hyper-V, QEMU...)
+
+  - id: vm_artifact_file
+    name: Looks for files or devices of a virtual machine
+    event: probe
+    match: { kind: file, product|in: $vm_products }
+    score: 20
+    severity: high
+    role: evasion
+    attack: [T1497.001]
+    behavior: Checks whether it runs in a virtual machine (drivers, guest tools and devices of the hypervisor)
+
+  - id: sandbox_artifact_check
+    name: Looks for a sandbox or analysis tools
+    event: probe
+    match: { product: [Sandboxie, Cuckoo / CAPE, analysis tools, Wine] }
+    score: 15
+    severity: high
+    role: evasion
+    attack: [T1497.001, T1518]
+    behavior: Checks for a sandbox, an emulator or analysis tools
+
+  - id: vm_generic_hardware_reads
+    name: Reads the disk / BIOS descriptions used to spot a VM
+    event: probe
+    match: { generic: true }
+    score: 5
+    severity: low
+    role: evasion
+    attack: [T1497.001]
+
+  - id: wmi_vm_vendor_query
+    name: WMI query naming a hypervisor
+    event: wmi
+    match: { purpose: VM vendor names }
+    score: 25
+    severity: high
+    role: evasion
+    attack: [T1497.001, T1047]
+    behavior: Asks WMI for hardware made by a hypervisor vendor (VMware, VirtualBox, QEMU...)
+
+  - id: wmi_hardware_profiling
+    name: Reads through WMI the hardware that gives a VM away
+    event: wmi
+    match: { purpose: hardware profiling }
+    score: 10
+    severity: medium
+    role: evasion
+    attack: [T1497.001, T1082, T1047]
+    behavior: Reads through WMI the hardware that tells a VM from a real PC (manufacturer / model, BIOS, board, disk, temperature sensors, fans)
+
+  - id: wmi_system_information
+    name: Describes the computer through WMI
+    event: wmi
+    match: { purpose: system information }
+    score: 5
+    severity: low
+    role: recon
+    attack: [T1082, T1047]
+    behavior: Collects a description of the computer through WMI (CPU, video card, memory, disks, OS)
+
+  - id: wmi_security_products
+    name: Lists the security products through WMI
+    event: wmi
+    match: { purpose: security products }
+    score: 10
+    severity: medium
+    role: evasion
+    attack: [T1518.001, T1047]
+    behavior: Lists the installed antivirus / firewall products
+
+  - id: antivm_strings_memory
+    name: Anti-VM / anti-sandbox strings in memory
+    event: memory
+    match: { antivm_products|count_gte: 2 }
+    score: 20
+    severity: high
+    role: evasion
+    attack: [T1497.001]
+    behavior: Carries anti-VM / anti-sandbox checks (names of hypervisors, guest tools, sandboxes or analysis tools in its code)
+
+  - id: antivm_strings_sample
+    name: Anti-VM / anti-sandbox strings in the sample file
+    event: static
+    match: { antivm_products|count_gte: 2 }
+    score: 15
+    severity: high
+    role: evasion
+    attack: [T1497.001]
+    behavior: Carries anti-VM / anti-sandbox checks (names of hypervisors, guest tools, sandboxes or analysis tools in its code)
+
+  - id: cpuid_hypervisor_strings
+    name: CPUID hypervisor names in memory
+    event: [memory, static]
+    match: { antivm_products|contains: CPUID }
+    score: 15
+    severity: high
+    role: evasion
+    attack: [T1497.001]
+    behavior: Compares the CPUID hypervisor vendor with the names of known hypervisors (a check ETW cannot see)
+
+  - id: vm_check_then_quiet_exit
+    name: Stopped after checking for a virtual machine
+    event: evasion
+    match: { quiet_exit: true, vm_checks|gte: 1 }
+    score: 25
+    severity: high
+    role: evasion
+    attack: [T1497.001]
+    behavior: Checks for a virtual machine / sandbox and then stops without doing anything visible
 
   - id: cobalt_strike_config
     name: Cobalt Strike beacon configuration in memory
@@ -1508,27 +1759,67 @@ rules:
     severity: critical
     role: evasion
     attack: [T1055.012]
-    behavior: Runs inside a hollowed copy of a legitimate program
+    behavior: Runs code in a hollowed process (its program replaced in memory)
+
+  - id: embedded_sqlite_in_memory
+    name: SQLite inside the sample's memory image
+    event: memory
+    match: { in_tree: true, embedded|contains: SQLite }
+    score: 10
+    severity: medium
+    role: exfil
+    attack: [T1555.003]
+    behavior: Carries the SQLite engine, which stealers use to read the browsers' password and cookie databases
+
+  - id: hollowing_retry
+    name: Hollowing retried
+    event: inject
+    match: { kind: hollowing_retry }
+    score: 10
+    severity: high
+    role: evasion
+    attack: [T1055.012]
+    behavior: Retries process hollowing (copies of itself killed right after creation, then one replaced in memory)
 
   - id: pe_in_private_memory
     name: PE image in memory not loaded from a file
     event: memory
-    match: { kind: pe_in_memory }
+    match: { kind: pe_in_memory, own_image: false }
     score: 45
     severity: critical
     role: evasion
     attack: [T1055.001, T1620]
     behavior: Holds an executable image that was not loaded from a file (reflective loading / injection)
 
+  - id: pe_unpacked_in_own_memory
+    name: Executable image unpacked in its own memory
+    event: memory
+    match: { kind: pe_in_memory, own_image: true }
+    score: 35
+    severity: high
+    role: evasion
+    attack: [T1027.002, T1620]
+    behavior: Unpacks an executable image in its own memory and runs it (packed or protected program)
+
   - id: unbacked_thread
     name: Thread running outside any module
     event: memory
-    match: { kind: unbacked_thread }
+    match: { kind: unbacked_thread, own_image: false }
     score: 35
     severity: high
     role: evasion
     attack: [T1055]
     behavior: Runs a thread from injected code
+
+  - id: unbacked_thread_own
+    name: Thread running in its own unpacked code
+    event: memory
+    match: { kind: unbacked_thread, own_image: true }
+    score: 10
+    severity: medium
+    role: evasion
+    attack: [T1620]
+    behavior: Runs threads from code it unpacked in memory
 
   - id: unbacked_exec_memory
     name: Executable memory without a backing file
@@ -1569,7 +1860,7 @@ rules:
     score: 25
     severity: critical
     role: c2
-    behavior: The injected code is the one doing the network activity (C2 / exfiltration from inside a legitimate process)
+    behavior: The injected code is the one doing the network activity (C2 / exfiltration from inside an injected or hollowed process)
 
   - id: chain_recon_then_exfil
     name: Recon followed by data theft

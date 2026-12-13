@@ -7,7 +7,7 @@ import sys
 import time
 import traceback
 
-from PySide6.QtCore import QSettings, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QObject, QSettings, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
                                QHBoxLayout, QLabel, QLineEdit, QMainWindow,
@@ -177,12 +177,17 @@ class Welcome(QWidget):
         lay.addStretch(2)
 
 
+class _NotesSignal(QObject):
+    changed = Signal(str)                            # path of a notes file that changed (from any thread)
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.settings = QSettings("NetLens", "NetLens")
         self.setWindowTitle(f"NetLens {__version__}")
         self.setWindowIcon(app_icon())
+        self.bridge = None
         self.setAcceptDrops(True)
         # every open capture / report / live session: key -> {"report", "analyzer", "label", "path"}
         self.entries: dict[str, dict] = {}
@@ -232,6 +237,13 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.setInterval(2500)
         self.timer.timeout.connect(self._tick)
+        self.bridge = None
+        self.bridge_label = QLabel("")
+        self.statusBar().addPermanentWidget(self.bridge_label)
+        from ..bridge import Notes
+        self.notes_signal = _NotesSignal()
+        self.notes_signal.changed.connect(self._notes_changed)
+        Notes.listeners.append(self.notes_signal.changed.emit)
 
         self._build_actions()
         self._restore()
@@ -267,6 +279,13 @@ class MainWindow(QMainWindow):
         v = self.menuBar().addMenu("&View")
         v.addAction(self.a_log)
         v.addAction(self.a_dark)
+        self.a_ai_start = QAction("&Start AI bridge…", self, triggered=self.start_bridge)
+        self.a_ai_stop = QAction("S&top AI bridge", self, triggered=self.stop_bridge)
+        self.a_ai_cfg = QAction("&Configure the AI machine…", self, triggered=self.show_bridge_config)
+        self.a_ai_save = QAction("Save &MCP server for the AI machine…", self, triggered=self.save_mcp_server)
+        ai = self.menuBar().addMenu("&AI")
+        for a in (self.a_ai_start, self.a_ai_stop, None, self.a_ai_cfg, self.a_ai_save):
+            ai.addSeparator() if a is None else ai.addAction(a)
         h = self.menuBar().addMenu("&Help")
         h.addAction(self.a_about)
 
@@ -319,6 +338,11 @@ class MainWindow(QMainWindow):
         self.a_folder.setEnabled(bool(self.session))
         self.a_close.setEnabled(has and not (live and self.cur_key == self.live_key))
         self.a_close_all.setEnabled(bool(self.entries))
+        if hasattr(self, "a_ai_start"):
+            on = self.bridge is not None
+            self.a_ai_start.setEnabled(not on)
+            self.a_ai_stop.setEnabled(on)
+            self.a_ai_cfg.setEnabled(on)
 
     def _set_theme(self, dark: bool):
         self.settings.setValue("dark", dark)
@@ -336,6 +360,7 @@ class MainWindow(QMainWindow):
                 self.session.stop()
             except Exception:
                 pass
+        self.stop_bridge()
         self.settings.setValue("geometry", self.saveGeometry())
         super().closeEvent(ev)
 
@@ -370,6 +395,7 @@ class MainWindow(QMainWindow):
     def _add_entry(self, key: str, label: str, rep: dict, analyzer=None, path: str = "", select: bool = True):
         """Adds (or refreshes) one capture / session in the tree on the left, with its pages."""
         from . import icons
+        rep["_notes_path"] = self._notes_path(key, path, rep)
         self.entries[key] = {"report": rep, "analyzer": analyzer, "label": label, "path": path}
         cur = self.nav.currentItem()
         cur_page = cur.data(0, ROLE_PAGE) if cur is not None and cur.data(0, ROLE_KEY) == key else "overview"
@@ -394,6 +420,9 @@ class MainWindow(QMainWindow):
         for pkey, plabel, _fn, ic in pages.PAGES:
             if pkey == "processes" and rep.get("mode") != "live":
                 continue
+            if pkey == "ai_notes":
+                from .ai_page import notes_label
+                plabel = notes_label(rep)
             ch = QTreeWidgetItem([plabel])
             ch.setData(0, ROLE_KEY, key)
             ch.setData(0, ROLE_PAGE, pkey)
@@ -435,8 +464,10 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(w)
         self.stack.setCurrentWidget(w)
         rep = e["report"]
-        self.setWindowTitle(f"{e['label']} - NetLens {__version__}")
-        if not (key == self.live_key and self.session and self.session.running):
+        running = bool(self.session and self.session.running)
+        # while a sample runs, the title does not carry its name: RATs send the active window title to their C2
+        self.setWindowTitle(f"NetLens {__version__}" if running else f"{e['label']} - NetLens {__version__}")
+        if not (key == self.live_key and running):
             v = rep["verdict"]
             self.status.setText(f"{e['label']}: {v.upper()} (score {rep['score']})")
             self.status.setStyleSheet(f"color: {VERDICT_COLOR.get(v, '')}")
@@ -535,7 +566,10 @@ class MainWindow(QMainWindow):
                     rep = json.load(fh)
                 if "actors" not in rep or "verdict" not in rep:
                     raise ValueError("not a NetLens report")
-                self._add_entry(os.path.abspath(path), os.path.basename(path), rep, None, path)
+                label = os.path.basename(path)
+                if label.lower() == "report.json":         # a session folder: named after the folder
+                    label = os.path.basename(os.path.dirname(os.path.abspath(path)))
+                self._add_entry(os.path.abspath(path), label, rep, None, path)
             except Exception as e:
                 QMessageBox.warning(self, "NetLens", f"Cannot open {path}: {e}")
             return
@@ -668,6 +702,8 @@ class MainWindow(QMainWindow):
         sig = (len(rep["flows"]), len(rep["dns"]), len(rep["http"]), len(rep.get("processes") or []), rep["score"],
                sum(len(p["findings"]) for p in rep.get("processes") or []), len(rep["actors"]))
         an = self.session.last_analyzer if self.session else None
+        if self.session is not None:
+            rep["_notes_path"] = os.path.join(self.session.dir, "ai_notes.json")
         key = self.live_key
         if key is None:
             return
@@ -740,8 +776,137 @@ class MainWindow(QMainWindow):
             return
         fn, _ = QFileDialog.getSaveFileName(self, "Export JSON", "netlens_report.json", "JSON (*.json)")
         if fn:
+            rep = {k: v for k, v in self.report.items() if k != "_notes_path"}
+            from ..bridge import Notes
+            notes = Notes.get(self.report.get("_notes_path", ""))
+            if notes:
+                rep["ai_notes"] = notes
             with open(fn, "w", encoding="utf-8") as fh:
-                json.dump(self.report, fh, indent=2, default=str)
+                json.dump(rep, fh, indent=2, default=str)
+
+    # --- AI bridge ---------------------------------------------------------------------------------------
+
+    def _notes_path(self, key: str, path: str, rep: dict) -> str:
+        """Where the AI notes of an entry live: the session folder, or the user's data folder for a capture."""
+        if key == self.live_key and self.session is not None:
+            return os.path.join(self.session.dir, "ai_notes.json")
+        if path.lower().endswith(".json"):
+            return os.path.join(os.path.dirname(os.path.abspath(path)), "ai_notes.json")
+        if os.path.isdir(path):
+            return os.path.join(path, "ai_notes.json")
+        if path:
+            old = self.entries.get(key, {}).get("report", {}).get("_notes_path")
+            if old:
+                return old
+            from ..bridge import capture_notes_path
+            return capture_notes_path(path)
+        return ""
+
+    def _bridge_sources(self) -> dict:
+        """What the AI bridge serves (called from its thread): the live session, the open entries, saved sessions."""
+        from ..bridge import events_of, saved_sessions
+        out, dirs = {}, set()
+        s = self.session
+        for key, e in list(self.entries.items()):
+            rep = e["report"]
+            if key == self.live_key and s is not None and s.running:
+                out["live"] = {"label": self.live_label, "report": s.last_report or rep, "dir": s.dir,
+                               "notes": rep.get("_notes_path", ""), "live": s.running,
+                               "events": (lambda s=s: events_of(s.last_analyzer))}
+                dirs.add(os.path.normcase(os.path.abspath(s.dir)))
+                continue
+            if key == self.live_key and s is not None:   # finished live session: same id as its saved folder
+                an = s.last_analyzer
+                out[s.dir] = {"label": os.path.basename(s.dir), "report": s.last_report or rep, "dir": s.dir,
+                              "notes": rep.get("_notes_path", ""), "live": False,
+                              "events": (lambda an=an: events_of(an))}
+                dirs.add(os.path.normcase(os.path.abspath(s.dir)))
+                continue
+            folder = os.path.dirname(os.path.abspath(e["path"])) if e["path"].lower().endswith(".json") else ""
+            an = e.get("analyzer")
+            if folder:
+                dirs.add(os.path.normcase(folder))
+            from ..bridge import _load_events
+            out[key] = {"label": e["label"], "report": rep, "dir": folder, "notes": rep.get("_notes_path", ""),
+                        "live": False,
+                        "events": (lambda an=an, folder=folder: events_of(an) if an else _load_events(folder))}
+        for d, v in saved_sessions().items():
+            if os.path.normcase(os.path.abspath(d)) not in dirs:
+                out[d] = v
+        return out
+
+    def start_bridge(self):
+        from ..bridge import Bridge, local_addresses
+        from .ai_page import BridgeDialog
+        if self.bridge is not None:
+            self.show_bridge_config()
+            return
+        dlg = BridgeDialog(self, self.settings, local_addresses())
+        if dlg.exec() != QDialog.Accepted:
+            return
+        try:
+            b = Bridge(self._bridge_sources, dlg.host.currentText().strip(), dlg.port.value(), dlg.token.text().strip(),
+                       dlg.client.text().strip())
+            b.start()
+        except (OSError, ValueError) as e:
+            QMessageBox.warning(self, "NetLens", f"Cannot start the AI bridge: {e}")
+            return
+        self.bridge = b
+        self.bridge_label.setText(f"AI bridge: {b.url} → {b.allowed_client}")
+        if self.session is not None:
+            self.session.log(f"AI bridge on {b.url}: its traffic with {b.allowed_client} is not diverted")
+        self._update_actions()
+        self.show_bridge_config()
+
+    def stop_bridge(self):
+        if self.bridge is not None:
+            self.bridge.stop()
+            self.bridge = None
+            self.bridge_label.setText("")
+            self._update_actions()
+
+    def show_bridge_config(self):
+        from .ai_page import ClientConfigDialog
+        if self.bridge is None:
+            QMessageBox.information(self, "NetLens", "Start the AI bridge first (AI → Start AI bridge).")
+            return
+        ClientConfigDialog(self, self.bridge.url, self.bridge.token).exec()
+
+    def save_mcp_server(self):
+        import shutil
+        from .ai_page import mcp_script_path
+        out = QFileDialog.getExistingDirectory(self, "Folder to copy to the AI machine")
+        if not out:
+            return
+        src = mcp_script_path()
+        shutil.copy2(src, os.path.join(out, "netlens_mcp.py"))
+        readme = os.path.join(os.path.dirname(src), "README.md")
+        if os.path.exists(readme):
+            shutil.copy2(readme, os.path.join(out, "README.md"))
+        if self.bridge is not None:
+            with open(os.path.join(out, "netlens-mcp.json"), "w", encoding="utf-8") as fh:
+                json.dump(self.bridge.client_config(), fh, indent=2)
+        self.status.setText(f"MCP server saved to {out}" + ("" if self.bridge else
+                                                             " (start the AI bridge to also write netlens-mcp.json)"))
+
+    def _notes_changed(self, path: str):
+        for key, e in list(self.entries.items()):
+            if e["report"].get("_notes_path") != path:
+                continue
+            w = self.page_cache.pop((key, "ai_notes"), None)
+            showing = w is not None and self.stack.currentWidget() is w
+            top = self._top(key)
+            if top is not None:
+                from .ai_page import notes_label
+                for j in range(top.childCount()):
+                    if top.child(j).data(0, ROLE_PAGE) == "ai_notes":
+                        top.child(j).setText(0, notes_label(e["report"]))
+            if showing:
+                self._on_nav(self.nav.currentItem(), None)
+            if w is not None:
+                self.stack.removeWidget(w)
+                w.deleteLater()
+            self.status.setText(f"AI notes of {e['label']} updated")
 
     def export_text(self):
         if not self.report:

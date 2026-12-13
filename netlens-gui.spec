@@ -5,8 +5,10 @@ import re
 from PyInstaller.utils.hooks import collect_data_files
 
 datas = collect_data_files("netlens")
+# the MCP server is not run by NetLens: it is copied to the AI machine (AI → Save MCP server for the AI machine)
+datas += [("netlens/mcp_server/netlens_mcp.py", "netlens/mcp_server"), ("netlens/mcp_server/README.md", "netlens/mcp_server")]
 binaries = []
-hiddenimports = ["netlens.live.ca", "cryptography.hazmat.primitives.asymmetric.rsa", "cryptography.x509"]
+hiddenimports = ["netlens.live.ca", "netlens.bridge", "cryptography.hazmat.primitives.asymmetric.rsa", "cryptography.x509"]
 
 EXCLUDES = [
     "tkinter", "matplotlib", "numpy", "PIL", "scipy", "pandas", "IPython", "pytest",

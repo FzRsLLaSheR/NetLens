@@ -27,17 +27,25 @@ fake Internet: NetLens tells you **which process is the malware, what it does on
   - **scheduled tasks** registered during the session are read back (what they run and when), whether created
     with `schtasks` or straight through the Task Scheduler API
   - **memory inspection** (read-only): process hollowing, PE images in private memory, threads running outside any
-    module, shellcode; what is found is dumped to disk (as `.bin`), and **Cobalt Strike beacon configurations**
-    are decoded from the dumps
+    module, shellcode; what is found is dumped to disk (as `.bin`), and **Cobalt Strike and XWorm
+    configurations** are decoded from the dumps; with the XWorm key, its C2 traffic is decrypted too
   - so a loader that injects into `MSBuild.exe`, which then talks to the C2, is reported as such
+  - **anti-VM / anti-sandbox checks**: the registry keys, files, devices and WMI classes the sample looks at to
+    recognise a VM or a sandbox (ETW: Kernel-Registry, Kernel-File, WMI-Activity, only for the sample's processes),
+    and the strings of such checks in the sample file and in its memory dumps (hypervisor names, CPUID vendor
+    strings, guest tools, sandboxes, analysis tools). At the start NetLens also lists what the usual checks find on
+    the VM, so when a sample stops early the report says which of its checks found the VM
+- **AI assistant (MCP)**: Claude Desktop or Claude Code, on another machine, reviews the sessions, validates the
+  detections and writes AI notes; your AI accounts and keys never touch the analysis VM
 - **Rules in editable YAML** with score, severity, MITRE ATT&CK, role (delivery, C2, exfiltration, recon,
   evasion) and family hints; correlation rules for whole infection chains
-- **IOCs**: domains, IPs, URLs, hashes of transferred files and memory dumps, JA3/JA4, FTP/SMTP accounts,
-  persistence, implant configurations, with the abused legitimate services (IP lookup, file hosting, Telegram,
+- **IOCs** from the sample's processes only: domains, IPs, URLs, hashes of the sample, of its copies, of
+  transferred files and memory dumps, JA3/JA4, FTP/SMTP accounts, persistence, implant configurations, PDB paths,
+  custom C2 headers, with the abused legitimate services (IP lookup, file hosting, Telegram,
   blockchain nodes…) listed apart
 - Files that crossed the network and memory dumps are saved as `.bin`, never opened or executed
-- Graphical interface (overview, processes, connections, DNS, HTTP, detections, timeline, IOCs, files),
-  JSON and text reports
+- Graphical interface (overview, processes, connections, DNS, HTTP, detections, timeline, anti-VM, IOCs, files,
+  AI notes), JSON and text reports
 
 ## Screenshots
 
@@ -50,6 +58,7 @@ verdict, the family and what it does come with the evidence behind them.
 |---|---|
 | ![Processes](docs/screenshots/live_processes.png) **Process tree**: the sample, what it started and what it injected into | ![Detections](docs/screenshots/live_detections.png) **Detections**: every rule with its score, ATT&CK technique and evidence |
 | ![Memory](docs/screenshots/live_memory.png) **Memory**: a Cobalt Strike loader in `rundll32.exe`, its RWX image and the HTTPS beacon to an Azure VM | ![Persistence](docs/screenshots/live_dcrat_overview.png) **Persistence**: DCRat copying itself under system names, read back from its scheduled tasks |
+| ![Anti-VM](docs/screenshots/live_antivm.png) **Anti-VM**: the checks the sample made to recognise a VM, and what the usual checks find on this VM | ![AI Notes](docs/screenshots/live_ai_notes.png) **AI Notes**: Claude, on another machine through the AI bridge, reviews a stealer session and writes its findings into it |
 
 **A capture**: StealC, from a pcap.
 
@@ -96,7 +105,8 @@ netlens-gui                                # graphical interface (Live → Start
 ```
 
 A live session writes into `Documents\NetLens\session_<date>`: `capture.pcap` (what the malware sent, as it would
-look on a real network), `report.json`, `report.txt`, `events.json`, `session.log` and `dumps\`.
+look on a real network), `report.json`, `report.txt`, `events.json`, `session.log`, `dumps\` and the AI notes
+(`ai_notes.json`), if any.
 
 For a DLL, the **Arguments** field is the export to call (default `DllRegisterServer`): check the exports first,
 many loaders do nothing from the wrong one.
@@ -137,16 +147,32 @@ changes…**) as Administrator. The next session also removes a session CA left 
 - Clients with their own trust store (Python certifi, Firefox, Go/OpenSSL with bundled roots) or with certificate
   pinning refuse the fake TLS server: SNI and JA3/JA4 are still recorded.
 - Samples that detect virtual machines may do nothing at all; NetLens shows it (short lifetime, no traffic, exit
-  code) but does not hide the VM.
+  code, the checks it saw) but does not hide the VM. Checks made with CPUID / RDTSC, by listing processes or
+  windows, reading the MAC address or the SMBIOS tables, or watching the mouse and screen leave no ETW trace: only
+  their strings in memory, when present, hint at them.
 - IPv6 is blocked during the session, so programs fall back to IPv4.
 
 ## Validated families
 
 Live, in a VM: AsyncRAT, XWorm, njRAT, Remcos (JS loader), DCRat, DarkCoreRAT, FenecRAT, AdaptixC2, Cobalt Strike,
 FormBook, Lumma Stealer, Remus, ACR Stealer, PureLogStealer, WardenStealer, DarkTortilla, AgentTesla (loader stage),
-GuLoader (delivery stage).
+GuLoader (delivery stage), FunStealer.
 From captures: StealC, njRAT, AgentTesla (FTP exfiltration), NetSupport RAT, ClearFake / EtherHiding, Remcos,
 Lumma Stealer, XWorm.
+
+## AI assistant (MCP)
+
+NetLens can let an AI assistant work on its sessions **from another machine**: the analysis VM runs the **AI
+bridge** (AI → Start AI bridge), a read-only API protected by a token that only the AI machine's address may use;
+the AI machine runs Claude Desktop or Claude Code with the NetLens MCP server. During a live session the bridge's
+answers to the AI machine are the only traffic not sent to the fake network.
+
+The assistant reads the live session or the saved ones (processes, connections, decrypted HTTP, DNS, memory
+findings, the log, every event) and the rules that fired, explains what the sample does, validates the detections
+and writes its conclusions into the session (**AI Notes** page). Your AI accounts and keys never touch the analysis
+VM, and the sample never reaches the AI machine.
+
+Setup, tools and security notes: [netlens/mcp_server/README.md](netlens/mcp_server/README.md).
 
 ## Writing rules
 
@@ -177,7 +203,9 @@ rules:
 ```
 
 - **Event types**: `dns`, `conn`, `conn_failed`, `tls`, `http`, `udp`, `raw`, `ftp`, `smtp`, `websocket`,
-  `download`, `upload`, `decoded`, `beacon`, `retry`, `fanout`, `process`, `inject`, `memory`, `task`.
+  `download`, `upload`, `decoded`, `beacon`, `retry`, `fanout`, `process`, `inject`, `memory`, `task`, `probe`
+  (registry key / file a process looked at), `wmi` (WMI query), `static` (strings in the sample file), `evasion`
+  (summary of the anti-VM checks, with `quiet_exit`), `copy` (the sample copied itself, charged to the process that installed it).
 - **Operators**: equality (`field: value` or a list of values), `|re`, `|contains`, `|startswith`, `|endswith`,
   `|in` (domain lists, `$name` refers to `lists:`), `|gte`, `|lte`, `|gt`, `|lt`, `|count_gte`, `|has_all`, and
   the blocks `any:`, `all:`, `not:`.

@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import datetime as dt
+import ntpath
 import re
 from collections import defaultdict
 
 from . import decode
+from .paths import is_system_component as _system_component
 from .analyzer import Analyzer, is_ip, proc_label
 from .rules import SEVERITIES, Hit, RuleSet
 
@@ -40,8 +42,9 @@ def build(an: Analyzer, rules: RuleSet, hits: list[Hit], source: str = "", live:
                                         "role": r.role, "attack": r.attack, "family": r.family,
                                         "behavior": r.behavior, "evidence": [], "count": 0})
             f["count"] += 1
-            if h.event is not None and len(f["evidence"]) < 8:
-                f["evidence"].append({"time": ts(h.event.time), "summary": h.event.summary})
+            for ev in ([h.event] if h.event is not None else h.related):
+                if len(f["evidence"]) < 8:
+                    f["evidence"].append({"time": ts(ev.time), "summary": ev.summary})
             if h.dest:
                 d = dests[h.dest]
                 if r.id not in d["rules"]:
@@ -103,7 +106,7 @@ def build(an: Analyzer, rules: RuleSet, hits: list[Hit], source: str = "", live:
     report["score"] = top["score"] if top else 0
     report["mode"] = "live" if live else "pcap"
     if live:
-        _live(report, actors, live, by_actor)
+        _live(report, actors, live, by_actor, an)
     return report
 
 
@@ -137,7 +140,7 @@ def _flows(an: Analyzer, actors: dict) -> list[dict]:
     return out
 
 
-def _live(report: dict, actors: dict, live: dict, by_actor: dict) -> None:
+def _live(report: dict, actors: dict, live: dict, by_actor: dict, an=None) -> None:
     procs, tree, roots = live["processes"], live["tree"], live["roots"]
     flows_by_actor = defaultdict(list)
     for f in report["flows"]:
@@ -192,7 +195,11 @@ def _live(report: dict, actors: dict, live: dict, by_actor: dict) -> None:
     elif tscore >= report["score"]:
         report["score"], report["verdict"] = tscore, verdict(tscore)
     report["notes"] = _notes(procs, tree, roots, flows_by_actor)
-    pre = [x for x in live.get("preexisting") or [] if x[0] not in tree]
+    tree_labels0 = {proc_label(procs.get(p, {}).get("name", ""), p) for p in tree}
+    report["notes"] += _c2_outcome([e for e in (an.events if an else []) if e.actor in tree_labels0], report["notes"])
+    report["antivm"] = _antivm(live, procs, tree, roots, report["notes"])
+    report["notes"] += report["antivm"].pop("notes")
+    pre = [x for x in live.get("preexisting") or [] if x[0] not in tree and not _system_component(x[2])]
     if pre:
         report["notes"].insert(0, "Already running from user folders before the session (an earlier sample still "
                                   "alive? restore a clean snapshot): "
@@ -201,11 +208,64 @@ def _live(report: dict, actors: dict, live: dict, by_actor: dict) -> None:
         report["notes"].insert(0, f"The sample injected code into a NetLens process ({proc_label(procs.get(pid, {}).get('name', ''), pid)}"
                                   f"): NetLens never connects anywhere by itself, so its traffic and memory findings "
                                   f"are the sample's.")
+    pdbs = sorted({((f.get("analysis") or {}).get("pdb") or "") for pid in tree for f in procs.get(pid, {}).get("findings", [])} - {""})
+    if pdbs:
+        report["iocs"]["pdb"] = pdbs
+    configs: dict[str, list[str]] = {}
     for p in procs.values():
         for f in p.get("findings", []):
             if f.get("config") and p["pid"] in tree:
-                report["iocs"].setdefault("implant_config", []).append(f"{proc_label(p.get('name', ''), p['pid'])}: "
-                                                                      f"{f['config']['summary']}")
+                configs.setdefault(f["config"]["summary"], []).append(proc_label(p.get("name", ""), p["pid"]))
+    for summary, where in configs.items():
+        # the same implant hollowed again and again (restarted by its task): one line, all the processes
+        report["iocs"].setdefault("implant_config", []).append(
+            f"{summary}  [{', '.join(where[:6])}{f' +{len(where) - 6}' if len(where) > 6 else ''}]")
+    for r in sorted(roots):
+        rp = procs.get(r, {})
+        t0 = rp.get("start") or 0
+        later = [c.get("start") for c in procs.values() if c.get("ppid") == r and c.get("start", 0) >= t0] + \
+            [ep for ep in (_flow_epoch(f) for f in flows_by_actor.get(proc_label(rp.get("name", ""), r), [])) if ep]
+        later = [x for x in later if x]
+        if t0 and later and min(later) - t0 >= 20:
+            report["notes"].append(f"{proc_label(rp.get('name', ''), r)} did nothing visible for {int(min(later) - t0)} s "
+                                   f"after starting (no process, no connection): a delay often used to outlast "
+                                   f"sandboxes that watch only the first seconds.")
+    # program files of the sample and of what it dropped and ran, and the memory dumps of its processes: one line
+    # per hash, naming every file / dump that has it (the sample and its copies usually share one)
+    names: dict[str, list[str]] = {}
+    for line in report["iocs"].get("sha256") or []:
+        h, _, what = line.partition("  ")
+        names.setdefault(h, [])
+        if what and what not in names[h]:
+            names[h].append(what)
+    order = sorted(tree, key=lambda x: (x not in roots, x))
+    for pid in order:
+        p = procs.get(pid, {})
+        items = [(p.get("sha256"), (p.get("path", "") + (" (the sample)" if pid in roots else
+                                                      " (copy of the sample)" if p.get("copy_of_sample") else "")))]
+        items += [(f.get("sha256"), "memory dump " + ntpath.basename(f.get("dump", "")))
+                  for f in p.get("findings", []) if f.get("dump")]
+        for h, what in items:
+            if not h:
+                continue
+            lst = names.setdefault(h, [])
+            base = what.split(" (")[0]
+            if any(x.split(" (")[0] == base for x in lst):
+                if what != base:                    # a better description of a name already listed
+                    lst[:] = [what if x == base else x for x in lst]
+                continue
+            lst.append(what)
+    lines = []
+    for h, v in names.items():
+        files = [x for x in v if not x.startswith("memory dump ")]
+        dumps = [x[12:] for x in v if x.startswith("memory dump ")]
+        parts = files[:4]
+        if dumps:
+            parts.append(f"memory dump {dumps[0]}" if len(dumps) == 1 else
+                         f"memory dumps of {len(dumps)} processes ({', '.join(dumps[:2])}…)")
+        lines.append(f"{h}  " + "; ".join(parts))
+    report["iocs"]["sha256"] = lines
+    report["notes"] += _same_as_before(report, live.get("dir") or "")
     report["tasks"] = live.get("tasks") or []
     for t in report["tasks"]:
         report["iocs"].setdefault("persistence", []).append(
@@ -309,6 +369,13 @@ def _notes(procs: dict, tree: set, roots: set, flows_by_actor: dict) -> list[str
         code = p.get("exit_code")
         if code is not None and "crash" in _exit(code) and p.get("end"):
             notes.append(f"{p.get('name')} ({p['pid']}) crashed: exit code {_exit(code)}.")
+    for p in tp:
+        name = (p.get("name") or "").lower()
+        code = p.get("exit_code")
+        if name in ("msedge.exe", "chrome.exe", "brave.exe", "opera.exe", "vivaldi.exe", "firefox.exe") and \
+                p.get("start") and p.get("end") and p["end"] - p["start"] < 10 and code not in (None, 0):
+            notes.append(f"{p['name']} ({p['pid']}), started by the sample, exited after {p['end'] - p['start']:.1f} s "
+                         f"with {_exit(code)}: the browser step most likely failed (nothing was read through it).")
     for q in procs.values():
         if (q.get("name") or "").lower() == "werfault.exe":
             m = re.search(r"-p\s+(\d+)", q.get("cmdline") or "")
@@ -330,12 +397,174 @@ def _notes(procs: dict, tree: set, roots: set, flows_by_actor: dict) -> list[str
     return notes
 
 
+_PAST: dict[str, tuple] = {}
+
+
+def _same_as_before(report: dict, folder: str) -> list[str]:
+    """Earlier sessions (folders next to this one) with the same hashes or implant configuration."""
+    import json
+    import os
+    if not folder:
+        return []
+    parent = os.path.dirname(os.path.abspath(folder))
+    mine_h = {x.split()[0] for x in report["iocs"].get("sha256") or [] if x.split()}
+    mine_c = {x.split("  [")[0] for x in report["iocs"].get("implant_config") or []}
+    if not mine_h and not mine_c:
+        return []
+    try:
+        dirs = sorted((d for d in os.scandir(parent) if d.is_dir() and d.path != os.path.abspath(folder)),
+                      key=lambda d: -d.stat().st_mtime)[:100]
+    except OSError:
+        return []
+    out = []
+    for d in dirs:
+        fn = os.path.join(d.path, "report.json")
+        try:
+            mt = os.path.getmtime(fn)
+        except OSError:
+            continue
+        if fn not in _PAST or _PAST[fn][0] != mt:
+            try:
+                with open(fn, encoding="utf-8") as fh:
+                    r = json.load(fh)
+                io = r.get("iocs") or {}
+                sample = next((ntpath.basename(x.get("path", "")) for x in r.get("samples") or []), "")
+                _PAST[fn] = (mt, {x.split()[0] for x in io.get("sha256") or [] if x.split()},
+                             {x.split("  [")[0] for x in io.get("implant_config") or []}, sample)
+            except (OSError, ValueError, AttributeError):
+                _PAST[fn] = (mt, set(), set(), "")
+        _, hs, cs, sample = _PAST[fn]
+        same_h, same_c = mine_h & hs, mine_c & cs
+        if same_h or same_c:
+            what = (["the same implant configuration"] if same_c else []) + \
+                   ([f"{len(same_h)} identical hash(es) ({', '.join(sorted(h[:12] + '…' for h in same_h)[:3])})"] if same_h else [])
+            out.append(f"Seen before: session {d.name}" + (f" ({sample})" if sample else "") + " had "
+                       + " and ".join(what) + ".")
+        if len(out) >= 5:
+            break
+    return out
+
+
+def _c2_outcome(events: list, notes: list[str]) -> list[str]:
+    """Why a sample that talked to its C2 stopped: the fake server cannot give what a real one would."""
+    out = []
+    http = [e for e in events if e.type == "http"]
+    keys = [e for e in http if e.fields.get("body_ec_key")]
+    if len(keys) >= 2 and not any(e.fields.get("resp_ec_key") for e in http):
+        hosts = sorted({e.dest for e in keys})
+        out.append(f"C2 key exchange never completed: {len(keys)} requests to {', '.join(hosts[:4])} each sent a new "
+                   f"public key and no answer carried a key (NetLens's fake server cannot answer one), so nothing "
+                   f"could be encrypted and sent. This, rather than VM detection, is the likely reason it gave up.")
+    for i, n in enumerate(notes):
+        if n.startswith("The sample and its") and ", with " in n and "may have detected" in n:
+            notes[i] = n.replace("it may have detected the analysis environment, missed something it needs "
+                                 "(arguments, files, a specific parent) or crashed",
+                                 "its server (NetLens's fake one) may not have answered as it expected; it may also "
+                                 "have detected the analysis environment or crashed")
+    return out
+
+
+def _antivm(live: dict, procs: dict, tree: set, roots: set, prior: list[str]) -> dict:
+    """What the sample did to recognise a VM or a sandbox, what this VM shows, and what it means."""
+    from .antivm import SEVERE, is_antivm, wmi
+    probes = []
+    for p in live.get("probes") or []:
+        if p["kind"] == "wmi":                       # classified again: the rules of what is anti-VM may change
+            p = dict(p)
+            p["product"], p["what"] = wmi(p["target"].partition(": ")[2]) or ("other", "")
+            if p["product"] == "other":
+                continue
+        probes.append(p)
+    exposure = live.get("vm_exposure") or []
+    strings = []
+    for pid in sorted(tree):
+        for f in procs.get(pid, {}).get("findings", []):
+            for prod, text in f.get("antivm_strings") or []:
+                strings.append({"where": f"memory {proc_label(procs[pid].get('name', ''), pid)}", "product": prod,
+                                "text": text})
+    for smp in live.get("samples") or []:
+        for prod, text in smp.get("antivm_strings") or []:
+            strings.append({"where": "sample file", "product": prod, "text": text})
+    present = {x["value"].lower() for x in exposure}
+    for p in probes:
+        if p["kind"] == "file" and p.get("found") is None and present:
+            t = p["target"].lower()
+            p["found"] = t in present or any(t.endswith(v[2:]) for v in present if v[1:3] == ":\\") or None
+    checks = [{"time": ts(p["time"]), "process": proc_label(p.get("process", "?"), p["pid"]), "kind": p["kind"],
+               "target": p["target"], "product": p["product"], "check": p["what"], "found": p.get("found"),
+               "count": p["count"]} for p in probes]
+    notes = []
+    real = [c for c in checks if is_antivm(c["product"])]
+    if not [x for x in strings if x["product"] != "debugger checks"]:
+        strings = []                                 # IsDebuggerPresent & co. alone: in almost every program
+    products = sorted({c["product"] for c in real if c["product"] in SEVERE or c["product"] == "analysis tools"}
+                      | {x["product"] for x in strings if x["product"] in SEVERE or x["product"] == "CPUID"})
+    if real or [x for x in strings if x["product"] not in ("debugger checks",)]:
+        what = []
+        if real:
+            what.append(f"{len(real)} check(s) seen while it ran ("
+                        + "; ".join(f"{c['kind']} {c['target']}" for c in real[:6])
+                        + ("…" if len(real) > 6 else "") + ")")
+        if strings:
+            what.append("strings of such checks in " + ", ".join(sorted({x["where"] for x in strings})[:4]))
+        notes.append("Anti-VM / anti-sandbox: " + "; ".join(what)
+                     + (f". Looked for: {', '.join(products)}." if products else "."))
+    quiet = any(n.startswith("The sample and its") and "without any network activity" in n for n in prior)
+    if quiet and (real or products):
+        present = {x["value"].lower() for x in exposure}
+        hw = [x["value"] for x in exposure if x["check"] in ("hardware string", "MAC address")]
+        hits = [f"{c['kind']} {c['target']}" for c in real
+                if c.get("found") or c["target"].lower() in present
+                or any(c["target"].lower().endswith(v[2:]) for v in present if v[1:3] == ":\\")]
+        hits += [f"WMI {c['check']} (this VM shows {', '.join(hw[:2])})" for c in real
+                 if c["kind"] == "wmi" and c["product"] in ("hardware profiling", "VM vendor names") and hw]
+        if hits:
+            notes.append("It most likely stopped because it recognised the VM: these of its checks find something "
+                         "here: " + "; ".join(hits[:6]) + ".")
+        else:
+            notes.append("It stopped after its anti-VM checks, but none of the visible ones finds anything on this "
+                         "VM: the decision probably came from a check NetLens cannot see (CPUID / RDTSC, process or "
+                         "window lists, MAC address, SMBIOS, screen / mouse / user activity)"
+                         + (" - its code carries CPUID hypervisor names" if "CPUID" in products else "") + ".")
+    if roots and exposure and (real or strings or quiet):
+        sev = [x for x in exposure if x["product"] not in ("generic",)]
+        if sev:
+            notes.append("This VM can be recognised by: " + "; ".join(f"{x['check']} {x['value']}" for x in sev[:8])
+                         + (" …" if len(sev) > 8 else "") + ". NetLens reports these but does not hide them.")
+    if roots and not real and not strings and exposure and any(n.startswith("The sample and its") and
+                                                               "without any network activity" in n for n in prior):
+        notes.append("No anti-VM check was visible: a sample that stops early may use checks ETW cannot see "
+                     "(CPUID / RDTSC timing, process or window lists, MAC address, SMBIOS tables, screen size, "
+                     "mouse movement, user files).")
+    return {"checks": checks, "strings": strings[:80], "exposure": exposure, "products": products,
+            "notes": notes}
+
+
+def _flow_epoch(f: dict) -> float:
+    try:
+        return dt.datetime.strptime(f["time"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc).timestamp()
+    except (KeyError, ValueError, TypeError):
+        return 0.0
+
+
 def _iocs(an: Analyzer, rules: RuleSet, hits: list[Hit]) -> dict:
     out = {k: set() for k in ("domains", "ips", "urls", "ja3", "ja4", "sha256", "accounts", "services",
                               "user_agents")}
+    live = an.live or {}
+    tree_actors = None
+    if live.get("roots"):
+        # a sample was run: only its processes give IOCs (other programs of the VM are context)
+        procs = live.get("processes") or {}
+        tree_actors = {proc_label(procs.get(p, {}).get("name", ""), p) for p in live.get("tree") or ()}
+        tree_actors |= {proc_label(h.get("name", ""), h["pid"]) for h in live.get("history") or [] if h.get("in_tree")}
+    # TLS fingerprints that programs outside the sample also have (the Windows TLS stack) say nothing of it
+    common_fp = {ev.fields.get(k) for ev in an.events for k in ("ja3", "ja4")
+                 if ev.fields.get(k) and tree_actors is not None and ev.actor not in tree_actors}
     for h in hits:
         r, ev = h.rule, h.event
         if ev is None or r.severity in ("info",):
+            continue
+        if tree_actors is not None and h.actor not in tree_actors:
             continue
         dest = h.dest
         service = any(rules._in_list(dest, rules.lists.get(n, [])) for n in SERVICE_LISTS) if dest else False
@@ -350,15 +579,18 @@ def _iocs(an: Analyzer, rules: RuleSet, hits: list[Hit]) -> dict:
             out["ips"].add(f["ip"])
         if ev.type in ("http", "download", "upload") and f.get("url"):
             out["urls"].add(f["url"].split("#")[0])
-        if f.get("sha256"):
+        if f.get("sha256") and not any(x.startswith(f["sha256"]) for x in out["sha256"]):
             out["sha256"].add(f"{f['sha256']}  {f.get('filename', '')}")
-        if f.get("ja3") and r.role == "c2":
+        if f.get("ja3") and r.role == "c2" and f["ja3"] not in common_fp:
             out["ja3"].add(f["ja3"])
-        if f.get("ja4") and r.role == "c2":
+        if f.get("ja4") and r.role == "c2" and f["ja4"] not in common_fp:
             out["ja4"].add(f["ja4"])
         if f.get("user") and ev.type in ("ftp", "smtp"):
             out["accounts"].add(f"{ev.type}://{f['user']}" + (f":{f['password']}" if f.get("password") else "")
                                 + f"@{ev.dest}")
+        if f.get("custom_headers") and r.role == "c2":
+            out.setdefault("http_headers", set()).update(
+                f"{ev.dest}: {x}" for x in f["custom_headers"] if not re.fullmatch(r"[^:]+:\s*[\d.]+", x))
         if f.get("ua") and r.id in ("odd_user_agent", "netsupport_rat", "rmm_tool"):
             out["user_agents"].add(f["ua"])
     # the IPs a malicious domain resolved to
@@ -366,7 +598,17 @@ def _iocs(an: Analyzer, rules: RuleSet, hits: list[Hit]) -> dict:
         for rec in an.cap.dns:
             if rec.name == d:
                 out["ips"].update(a for a in rec.answers if not a.startswith(("CNAME", "TXT")))
+    # the fake addresses NetLens hands out (198.18.0.0/15) stand for names: the names are the IOCs
+    out["ips"] = {ip for ip in out["ips"] if not _fake_ip(ip)}
     return {k: sorted(v) for k, v in out.items()}
+
+
+def _fake_ip(ip: str) -> bool:
+    import ipaddress
+    try:
+        return ipaddress.ip_address(ip) in ipaddress.ip_network("198.18.0.0/15")
+    except ValueError:
+        return False
 
 
 def _preview(data: bytes, n: int = 300) -> str:
@@ -406,6 +648,19 @@ def render_text(rep: dict, verbose: bool = False) -> str:
                      + f"  [{', '.join(t['triggers']) or 'no trigger read'}]")
         for n in rep.get("notes") or []:
             L.append(f"  Note: {n}")
+        av = rep.get("antivm") or {}
+        if av.get("checks") or av.get("strings"):
+            L.append("  Anti-VM / anti-sandbox checks:")
+            for c in av.get("checks") or []:
+                st = {True: "  [present on this VM]", False: "  [not found]"}.get(c.get("found"), "") \
+                    if c["product"] != "generic" else ""
+                L.append(f"    {c['time'][11:]}  {c['process']:<26} {c['kind']:<15} {c['target'][:110]}  "
+                         f"({c['product']}: {c['check']}){st}" + (f" x{c['count']}" if c["count"] > 1 else ""))
+            for x in (av.get("strings") or [])[:30]:
+                L.append(f"    string in {x['where']}: {x['product']}: {x['text'][:80]}")
+        if av.get("exposure"):
+            L.append("  VM exposure (what checks can find on this VM): "
+                     + "; ".join(f"{x['check']} {x['value']}" for x in av["exposure"][:12]))
     L.append("")
     if not rep["actors"]:
         L.append("Verdict: clean - no rule matched.")
@@ -445,7 +700,7 @@ def render_text(rep: dict, verbose: bool = False) -> str:
     if any(i.values()):
         L.append("=" * 100)
         L.append("IOCs")
-        for k in ("domains", "ips", "urls", "sha256", "ja3", "ja4", "accounts", "user_agents", "persistence", "implant_config",
+        for k in ("domains", "ips", "urls", "sha256", "ja3", "ja4", "accounts", "user_agents", "persistence", "implant_config", "pdb", "http_headers",
                   "services"):
             if i.get(k):
                 L.append(f"  {k}:")
